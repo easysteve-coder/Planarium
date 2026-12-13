@@ -1,7 +1,7 @@
 import XCTest
 @testable import PlanariumDomain
-import PLSDeviceValues
-import SickPLSControlCore
+import PlanariumScannerValues
+import PlanariumScannerControlCore
 
 final class SpatialDrawnContourTests: XCTestCase {
     private func geometry(_ count: Int) -> SpatialRoomContour.Geometry {

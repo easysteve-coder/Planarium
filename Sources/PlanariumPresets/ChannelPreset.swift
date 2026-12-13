@@ -10,12 +10,15 @@ public struct ChannelPreset: Codable, Equatable, Sendable {
     public var includesLevelAndPan: Bool
     public init(name: String, channel: InstrumentChannel, includesLevelAndPan: Bool = true) {
         self.name = name; self.channel = channel; self.includesLevelAndPan = includesLevelAndPan
+        // A channel preset is the sound; routing to buses belongs to the project.
+        self.channel.sends = []
     }
     public func replacing(_ destination: InstrumentChannel) -> InstrumentChannel {
         var result = channel
         result.id = destination.id; result.name = destination.name; result.color = destination.color
         result.muted = destination.muted; result.soloed = destination.soloed
         result.midiTarget = destination.midiTarget
+        result.sends = destination.sends
         if !includesLevelAndPan { result.levelDecibels = destination.levelDecibels; result.pan = destination.pan }
         return result
     }

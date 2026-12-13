@@ -1,6 +1,6 @@
 import Foundation
-import PLSDeviceValues
-import SickPLSCore
+import PlanariumScannerValues
+import PlanariumScannerCore
 
 /// Actual measurements, never predicted samples. Time is supplied by Input.
 public struct ProfileFrame: Equatable, Sendable {
@@ -57,6 +57,9 @@ public enum PlayInput: Sendable {
     /// Physical bindings change outside musical state.
     case portsChanged
     case selectScene(UUID)
+    /// Next/previous/a scene, resolved against the queue's current scene (a
+    /// controller button or a MIDI controller; owner 18.11.2026).
+    case sceneAction(SpatialSceneSwitchAction)
 }
 
 /// The queue's authoritative scene state. Revision excludes callbacks from a
@@ -117,6 +120,10 @@ public struct PlayState: Sendable {
     fileprivate var sceneDwell: [SceneCellKey: (enteredAt: Double, fired: Bool)] = [:]
     fileprivate var releaseEntries: Set<SceneCellKey> = []
     fileprivate var releaseHoldCells: Set<SceneCellKey> = []
+    /// Routings on a strip the audition keyboard just gave back (R4), each with
+    /// the measured contact it was held by at that moment: silent until that
+    /// contact ends, so freeing a strip never strikes a held cell anew.
+    fileprivate var reservationBlocks: Set<SceneCellKey> = []
     fileprivate var scenePanicCells: [UUID: Set<PolarDeviceLattice>] = [:]
     fileprivate var togglePanicEntries: Set<SceneCellKey> = []
     /// Layers muted by a scene continue only while their already-held measured
@@ -182,12 +189,18 @@ private extension PlayState {
 
     mutating func apply(_ input: PlayInput) -> [MusicEvent] {
         switch input {
+        case .sceneAction(let action):
+            guard let instrument, let scene = scene(for: action, in: instrument) else { return [] }
+            let auditionRelease = auditionPoint == nil ? [] : apply(.audition(nil, time: lastFrame?.time ?? 0))
+            return auditionRelease + activateScene(scene, instrument: instrument)
         case .selectScene(let id):
             guard let instrument, let scene = instrument.scenes.first(where: { $0.id == id }) else { return [] }
             let auditionRelease = auditionPoint == nil ? [] : apply(.audition(nil, time: lastFrame?.time ?? 0))
             return auditionRelease + activateScene(scene, instrument: instrument)
         case .install(let replacement), .detectionChanged(let replacement):
-            guard instrument?.revision != replacement.revision else { return [] }
+            // A changed audition reservation (R4) is a local plan change of the same revision.
+            let reservationChanged = instrument.map { $0.reservedStrips != replacement.reservedStrips } ?? false
+            guard instrument?.revision != replacement.revision || reservationChanged else { return [] }
             let sameSession = instrument?.revision.session == replacement.revision.session
             if !sameSession {
                 auditionPoint = nil
@@ -224,7 +237,8 @@ private extension PlayState {
                 representative: selection.representative, contourMatches: selection.contourMatches,
                 filteredOrders: selection.filteredOrders, objects: selection.objects,
                 sceneControlHandles: unchangedMusic ? selection.sceneControlHandles.compactMap { replacement.transferring($0) } : [],
-                measuredEntryHandles: unchangedMusic ? selection.measuredEntryHandles.compactMap { replacement.transferring($0) } : [])
+                measuredEntryHandles: unchangedMusic ? selection.measuredEntryHandles.compactMap { replacement.transferring($0) } : [],
+                contacts: selection.contacts)
             if let current = instrument, current.detection != replacement.detection, let lastFrame {
                 // Configuration edits take effect immediately, but their
                 // preview must never mutate the live measurement history.
@@ -256,6 +270,35 @@ private extension PlayState {
                         || next?.midiEffects != channel.midiEffects {
                         released += ledger.release(destination: .audioUnit(stripID: channel.id))
                     }
+                }
+                // R4: a newly reserved strip loses only its own owners (notes,
+                // holds, toggles, tails, scheduled offs); every other strip keeps
+                // its holds, toggles and scene. A freed strip blocks each of its
+                // routings for the contact holding it now.
+                if sameSession {
+                    for strip in replacement.reservedStrips.subtracting(current.reservedStrips) {
+                        let destination = SpatialOutputDestination.audioUnit(stripID: strip)
+                        released += ledger.release(destination: destination)
+                        pendingOffs.removeAll {
+                            if case .scheduleOff(let target, _, _, _, _) = $0.command { return target == destination }
+                            return false
+                        }
+                    }
+                    // Every contact held now counts, not only the layer's chosen
+                    // representative (Codex R4a B): each musical, control and
+                    // measured-entry carrier, including the accepted pointer.
+                    let freed = current.reservedStrips.subtracting(replacement.reservedStrips)
+                    if !freed.isEmpty {
+                        for layer in replacement.layers {
+                            let held = heldSurfaces(of: layer.id, in: replacement)
+                            guard !held.isEmpty else { continue }
+                            for routing in layer.routings where routing.target.stripID.map(freed.contains) == true {
+                                for cell in held { reservationBlocks.insert(SceneCellKey(routingID: routing.id, cell: cell)) }
+                            }
+                        }
+                    }
+                } else {
+                    reservationBlocks.removeAll()
                 }
             }
             if !unchangedMusic {
@@ -314,7 +357,8 @@ private extension PlayState {
                     representative: measuredSelection.representative, contourMatches: measuredSelection.contourMatches,
                     filteredOrders: measuredSelection.filteredOrders, objects: measuredSelection.objects,
                     sceneControlHandles: measuredSelection.sceneControlHandles.compactMap { replacement.transferring($0) },
-                    measuredEntryHandles: measuredSelection.measuredEntryHandles.compactMap { replacement.transferring($0) })
+                    measuredEntryHandles: measuredSelection.measuredEntryHandles.compactMap { replacement.transferring($0) },
+                    contacts: measuredSelection.contacts)
             }
             return events(released)
         case .frame(let frame):
@@ -474,7 +518,8 @@ private extension PlayState {
             filteredOrders: selection.filteredOrders, objects: selection.objects,
             sceneControlHandles: selection.sceneControlHandles + hits,
             measuredEntryHandles: selection.measuredEntryHandles + hits,
-            confirmationProgress: selection.confirmationProgress, groupingEvidence: selection.groupingEvidence)
+            confirmationProgress: selection.confirmationProgress, groupingEvidence: selection.groupingEvidence,
+            contacts: selection.contacts)
     }
     mutating func evaluateSelection(at time: Double, instrument: CompiledInstrument,
                                     commands initial: [SpatialOutputCommand]) -> [MusicEvent] {
@@ -510,7 +555,7 @@ private extension PlayState {
             let containing = Set(playable.values.filter { $0.candidateOrder == Int.max }.map(\.layerID))
             representatives.append((rep, containing, Int.max))
         }
-        let values = ((try? instrument.evaluate(active: playable, activeLayerIDs: evaluating)) ?? []).map { value in
+        var values = ((try? instrument.evaluate(active: playable, activeLayerIDs: evaluating)) ?? []).map { value in
             var value = value
             guard let layer = instrument.layers.first(where: { $0.routings.contains { $0.id == value.routingID } }),
                   let handle = playable[layer.id] else { return value }
@@ -531,6 +576,7 @@ private extension PlayState {
             }
             return value
         }
+        values = applyingReservationBlocks(to: values, instrument: instrument)
         if instrument.hasArpeggiatorModulation { arpeggiatorModulation.update(values) }
         let sceneEvents = applySceneControls(at: time, instrument: instrument)
         if auditionPoint != nil, !sceneEvents.isEmpty {
@@ -547,8 +593,9 @@ private extension PlayState {
             if case .notes(_, .toggle) = $0.value { return false }
             return true
         }
-        let toggleValues = measuredToggleValues(instrument: instrument, evaluating: evaluating, handles: selection.sceneControlHandles)
-        let measuredToggles = measuredToggleValues(instrument: instrument, evaluating: evaluating, handles: selection.measuredEntryHandles)
+        // The toggle paths are evaluated apart from `values`; the hand-back block holds there too (Codex R4a A).
+        let toggleValues = withoutReservationBlocks(measuredToggleValues(instrument: instrument, evaluating: evaluating, handles: selection.sceneControlHandles), instrument: instrument)
+        let measuredToggles = withoutReservationBlocks(measuredToggleValues(instrument: instrument, evaluating: evaluating, handles: selection.measuredEntryHandles), instrument: instrument)
         let releaseIDs = measuredReleaseLayerIDs(instrument: instrument)
         musicalValues = applyingReleaseHoldBlocks(to: musicalValues, releaseIDs: releaseIDs, instrument: instrument)
         commands += ledger.apply(musicalValues + toggleValues, releasingLatchedRoutingIDs: releaseIDs, measuredToggleEntries: measuredToggles, profileTime: time)
@@ -627,6 +674,48 @@ private extension PlayState {
 
     /// A release cell consumes the current held trigger. Dwelling on that
     /// musical cell cannot immediately restart the chord that was released.
+    /// The surfaces of every contact holding `layerID` now: each accepted
+    /// contact the Cells stage received, looked up with its own measured span
+    /// exactly like the selector (no second quantisation), the musical
+    /// representative (also the accepted pointer), every control carrier and
+    /// every measured entry.
+    func heldSurfaces(of layerID: UUID, in instrument: CompiledInstrument) -> Set<PolarDeviceLattice> {
+        let representative: [CompiledActiveCell] = selection.activeHandles[layerID].map { [$0] } ?? []
+        let objects = selection.contacts.flatMap {
+            instrument.hits(span: $0.ticks, raw: $0.rawCentimeters).filter { $0.layerID == layerID }
+        }
+        let carriers = representative + objects + selection.sceneControlHandles.filter { $0.layerID == layerID }
+            + selection.measuredEntryHandles.filter { $0.layerID == layerID }
+        return Set(carriers.map { surface($0) })
+    }
+
+    /// R4: a routing freed by the audition keyboard stays silent on each surface
+    /// a contact held at the hand-back, until no carrier of its layer holds that
+    /// surface any more. A new contact elsewhere plays at once. First call per
+    /// evaluation (on `values`) also drops the blocks whose contact has ended.
+    mutating func applyingReservationBlocks(to values: [SpatialRoutingEvaluation], instrument: CompiledInstrument) -> [SpatialRoutingEvaluation] {
+        guard !reservationBlocks.isEmpty else { return values }
+        let layersByRouting = Dictionary(uniqueKeysWithValues: instrument.layers.flatMap { layer in layer.routings.map { ($0.id, layer.id) } })
+        var held: [UUID: Set<PolarDeviceLattice>] = [:]
+        reservationBlocks = reservationBlocks.filter { key in
+            guard let layerID = layersByRouting[key.routingID] else { return false }
+            if held[layerID] == nil { held[layerID] = heldSurfaces(of: layerID, in: instrument) }
+            return held[layerID]?.contains(key.cell) == true
+        }
+        return withoutReservationBlocks(values, instrument: instrument)
+    }
+
+    func withoutReservationBlocks(_ values: [SpatialRoutingEvaluation], instrument: CompiledInstrument) -> [SpatialRoutingEvaluation] {
+        guard !reservationBlocks.isEmpty else { return values }
+        let layersByRouting = Dictionary(uniqueKeysWithValues: instrument.layers.flatMap { layer in layer.routings.map { ($0.id, layer.id) } })
+        return values.map { evaluation in
+            guard let layerID = layersByRouting[evaluation.routingID] else { return evaluation }
+            let cell = evaluation.cell.map { surface($0, layerID: layerID) } ?? selection.activeHandles[layerID].map { surface($0) }
+            guard let cell, reservationBlocks.contains(SceneCellKey(routingID: evaluation.routingID, cell: cell)) else { return evaluation }
+            return .init(routingID: evaluation.routingID, target: evaluation.target, value: .inactive)
+        }
+    }
+
     mutating func applyingReleaseHoldBlocks(to values: [SpatialRoutingEvaluation], releaseIDs: Set<UUID>, instrument: CompiledInstrument) -> [SpatialRoutingEvaluation] {
         guard !releaseHoldCells.isEmpty || !releaseIDs.isEmpty else { return values }
         let layersByRouting = Dictionary(uniqueKeysWithValues: instrument.layers.flatMap { layer in

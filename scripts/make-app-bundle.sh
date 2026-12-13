@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Baut SickPLSMonitor als echte macOS-App (SICK-032a2).
+# Baut Planarium als echte macOS-App (SICK-032a2).
 #
 # WARUM DAS NÖTIG IST
 #
@@ -22,9 +22,9 @@
 #   scripts/make-app-bundle.sh release run   # bauen und sofort starten
 #
 #   scripts/make-app-bundle.sh release --universal  # arm64 + Intel, macOS 12
-#   SICK_TEST_ARTIFACT_DIR=/tmp/planarium scripts/make-app-bundle.sh debug --universal
+#   PLANARIUM_TEST_ARTIFACT_DIR=/tmp/planarium scripts/make-app-bundle.sh debug --universal
 #
-# Das Ergebnis liegt unter .build/bundle/SickPLSMonitor.app
+# Das Ergebnis liegt unter .build/bundle/Planarium.app
 #
 # Die Alltagssignierung bevorzugt eine stabile Apple-Development-Identität.
 # Falls auf dem Rechner keine vorhanden ist, fällt das Skript mit deutlicher
@@ -48,36 +48,41 @@ done
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-BUNDLE_ROOT="${SICK_TEST_ARTIFACT_DIR:-$ROOT/.build}/bundle"
-APP="$BUNDLE_ROOT/SickPLSMonitor.app"
+BUNDLE_ROOT="${PLANARIUM_TEST_ARTIFACT_DIR:-$ROOT/.build}/bundle"
+APP="$BUNDLE_ROOT/Planarium.app"
 CONTENTS="$APP/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 
-echo "==> Baue SickPLSMonitor ($CONFIGURATION)"
+# Every SwiftPM resource bundle the app's modules load through `Bundle.module`.
+# SwiftPM's accessor stops the app when its bundle is missing, so a module
+# with resources that is not listed here fails at runtime, not at build time.
+RESOURCE_BUNDLES="Planarium_PlanariumPresets Planarium_PlanariumPatchAssistant"
+
+echo "==> Baue Planarium ($CONFIGURATION)"
 if [ "$UNIVERSAL" -eq 1 ]; then
     mkdir -p "$BUNDLE_ROOT"
     UNIVERSAL_TEMP="$(mktemp -d "$BUNDLE_ROOT/universal.XXXXXX")"
     trap 'rm -rf "$UNIVERSAL_TEMP"' EXIT
-    UNIVERSAL_SCRATCH="${SICK_TEST_ARTIFACT_DIR:-$ROOT/.build}/universal"
+    UNIVERSAL_SCRATCH="${PLANARIUM_TEST_ARTIFACT_DIR:-$ROOT/.build}/universal"
     for architecture in arm64 x86_64; do
         triple="$architecture-apple-macosx12.0"
         scratch="$UNIVERSAL_SCRATCH/$architecture"
-        swift build -c "$CONFIGURATION" --product SickPLSMonitor --triple "$triple" --scratch-path "$scratch"
+        swift build -c "$CONFIGURATION" --product Planarium --triple "$triple" --scratch-path "$scratch"
         bin_dir="$(swift build -c "$CONFIGURATION" --triple "$triple" --scratch-path "$scratch" --show-bin-path)"
-        lipo -verify_arch "$architecture" "$bin_dir/SickPLSMonitor"
-        cp "$bin_dir/SickPLSMonitor" "$UNIVERSAL_TEMP/$architecture"
+        lipo -verify_arch "$architecture" "$bin_dir/Planarium"
+        cp "$bin_dir/Planarium" "$UNIVERSAL_TEMP/$architecture"
         if [ "$architecture" = arm64 ]; then
-            cp -R "$bin_dir/SickPLSCore_PlanariumPresets.bundle" "$UNIVERSAL_TEMP/"
+            for resource in $RESOURCE_BUNDLES; do cp -R "$bin_dir/$resource.bundle" "$UNIVERSAL_TEMP/"; done
         fi
     done
-    lipo -create "$UNIVERSAL_TEMP/arm64" "$UNIVERSAL_TEMP/x86_64" -output "$UNIVERSAL_TEMP/SickPLSMonitor"
+    lipo -create "$UNIVERSAL_TEMP/arm64" "$UNIVERSAL_TEMP/x86_64" -output "$UNIVERSAL_TEMP/Planarium"
     for architecture in arm64 x86_64; do
-        lipo -verify_arch "$architecture" "$UNIVERSAL_TEMP/SickPLSMonitor"
+        lipo -verify_arch "$architecture" "$UNIVERSAL_TEMP/Planarium"
     done
-    BINARY="$UNIVERSAL_TEMP/SickPLSMonitor"
+    BINARY="$UNIVERSAL_TEMP/Planarium"
 else
-    swift build -c "$CONFIGURATION" --product SickPLSMonitor
-    BINARY="$(swift build -c "$CONFIGURATION" --show-bin-path)/SickPLSMonitor"
+    swift build -c "$CONFIGURATION" --product Planarium
+    BINARY="$(swift build -c "$CONFIGURATION" --show-bin-path)/Planarium"
 fi
 
 BUILD_NUMBER="unbekannt"
@@ -100,18 +105,25 @@ fi
 echo "==> Baue Bundle zusammen"
 rm -rf "$APP"
 mkdir -p "$MACOS_DIR"
-cp "$BINARY" "$MACOS_DIR/SickPLSMonitor"
+cp "$BINARY" "$MACOS_DIR/Planarium"
 mkdir -p "$CONTENTS/Resources"
 cp "$(dirname "$0")/assets/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 
-# SwiftPM locates the preset bundle inside the application's Resources.
-# Ship it explicitly: the executable alone has no factory preset files.
-PRESET_RESOURCES="$(dirname "$BINARY")/SickPLSCore_PlanariumPresets.bundle"
-if [ ! -d "$PRESET_RESOURCES" ]; then
-    echo "Preset-Ressourcenbundle fehlt im Build." >&2
+# SwiftPM locates resource bundles inside the application's Resources.
+# Ship them explicitly: the executable alone has no factory presets and no
+# patch assistant guide.
+for resource in $RESOURCE_BUNDLES; do
+    if [ ! -d "$(dirname "$BINARY")/$resource.bundle" ]; then
+        echo "Ressourcenbundle $resource fehlt im Build." >&2
+        exit 1
+    fi
+    cp -R "$(dirname "$BINARY")/$resource.bundle" "$CONTENTS/Resources/"
+done
+if [ ! -f "$CONTENTS/Resources/Planarium_PlanariumPatchAssistant.bundle/Resources/patchkit-guide.md" ] \
+    && [ ! -f "$CONTENTS/Resources/Planarium_PlanariumPatchAssistant.bundle/Contents/Resources/Resources/patchkit-guide.md" ]; then
+    echo "Assistenten-Anleitung fehlt im Bundle." >&2
     exit 1
 fi
-cp -R "$PRESET_RESOURCES" "$CONTENTS/Resources/"
 
 # `LSMinimumSystemVersion` hält die macOS-12-Zusage des Projekts auch im
 # Bundle fest. `LSUIElement` fehlt absichtlich: Nur ohne diesen Schlüssel
@@ -127,11 +139,11 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>Planarium</string>
     <key>CFBundleExecutable</key>
-    <string>SickPLSMonitor</string>
+    <string>Planarium</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>de.sick.pls.monitor</string>
+    <string>de.planarium.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundlePackageType</key>
@@ -203,7 +215,7 @@ if [ "$SIGNED" -eq 0 ]; then
 fi
 
 # Damit LaunchServices das frische Bundle sofort kennt.
-if [ -z "${SICK_TEST_ARTIFACT_DIR:-}" ]; then
+if [ -z "${PLANARIUM_TEST_ARTIFACT_DIR:-}" ]; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
         -f "$APP" >/dev/null 2>&1 || true
 fi

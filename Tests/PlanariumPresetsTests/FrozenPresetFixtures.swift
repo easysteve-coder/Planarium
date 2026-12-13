@@ -251,7 +251,7 @@ enum FrozenPresetFixtures {
     /// Die Ebene trägt `cells` und `cellOverrides` statt `polarCells`, und das
     /// Dokument trägt `coordinateMode: "cartesian"`. Diese Form kann der heutige
     /// Encoder **nicht mehr schreiben**; sie ist über den Legacy-Spiegel aus
-    /// `Tests/SickPLSMonitorKitTests/LegacyDocumentFixtures.swift` erzeugt und
+    /// `Tests/PlanariumKitTests/LegacyDocumentFixtures.swift` erzeugt und
     /// dann in ein echtes v3-Preset eingesetzt worden.
     ///
     /// Die eine alte Zelle ist `(column: 0, row: 2)` bei

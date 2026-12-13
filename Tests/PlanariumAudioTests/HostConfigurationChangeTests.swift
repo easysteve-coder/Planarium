@@ -190,7 +190,7 @@ import PlanariumDomain
             for _ in 0..<3 { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine) }
             try await drain()
             XCTAssertTrue(host.isRunning)
-            XCTAssertEqual(engine.attachedNodes.subtracting([engine.mainMixerNode, engine.outputNode]).count, 5)
+            XCTAssertEqual(engine.attachedNodes.subtracting([engine.mainMixerNode, engine.outputNode]).count, 6)
             XCTAssertTrue(engine.isInManualRenderingMode)
             XCTAssertEqual(host.configurationNotice, "Audio output changed; rebuilding")
         }

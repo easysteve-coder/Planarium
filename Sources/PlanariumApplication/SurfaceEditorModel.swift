@@ -2,7 +2,7 @@ import Combine
 import CoreGraphics
 import Foundation
 import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 
 /// The mouse cursor a spot of the field asks for. The view turns it into a system cursor.
 public enum SurfaceCursorKind: Equatable, Sendable {

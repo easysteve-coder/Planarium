@@ -2,9 +2,9 @@
 import PlanariumDomain
 import XCTest
 import Foundation
-import SickPLSCore
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerCore
+import PlanariumScannerControlCore
+import PlanariumKit
 @testable import PlanariumPresets
 
 /// M-0a: Dieser Test wird rot, wenn eine Migration die gespeicherte Zahl

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// M-1b-b2: Vereinigt die Migrationsergebnisse aller bemalten Altzellen
 /// einer Ebene und berichtet Maske, Randzuwachs und Verluste getrennt.

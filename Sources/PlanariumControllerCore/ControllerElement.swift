@@ -8,20 +8,43 @@ public enum ControllerElement: String, Codable, CaseIterable, Hashable, Sendable
     case l1, r1, l2, r2, l3, r3
     case create, options, home, touchpadButton
     case leftStick, rightStick, touchpad
+    // Touchpad, second finger and gestures (E4). Appended so the order of the
+    // older cases stays. Gestures are derived by the engine, never by the source.
+    case touchpadSecond
+    case touchpadSpread, touchpadTwistLeft, touchpadTwistRight
+    case swipeLeft, swipeRight, swipeUp, swipeDown
+    // Motion (BEWEGUNG G1, format 12): the measured tilt of the whole pad,
+    // x = side tilt (right positive), y = forward/back (away from the player
+    // positive), −1…1 over `TiltEstimator.range`. Absent while the sensors are off.
+    case tilt
+    // Motion (format 17): a jolt of the whole pad, a button that is pressed
+    // while the measured acceleration clearly leaves 1 g (`ShakeDetector`).
+    case shake
 
     public enum Kind: Sendable, Equatable { case button, trigger, stick, surface }
 
     public var kind: Kind {
         switch self {
-        case .l2, .r2: return .trigger
-        case .leftStick, .rightStick: return .stick
-        case .touchpad: return .surface
+        case .l2, .r2, .touchpadSpread, .touchpadTwistLeft, .touchpadTwistRight: return .trigger
+        case .leftStick, .rightStick, .tilt: return .stick
+        case .touchpad, .touchpadSecond: return .surface
         default: return .button
         }
     }
 
     /// A two-dimensional element (stick, touch surface) can be divided into sectors.
     public var isPositional: Bool { kind == .stick || kind == .surface }
+
+    /// Read from the motion sensors; switched on only while needed.
+    public var isMotion: Bool { self == .tilt || self == .shake }
+
+    /// Derived from the two touchpad fingers by `TouchGestureTracker`.
+    public var isTouchGesture: Bool {
+        switch self {
+        case .touchpadSpread, .touchpadTwistLeft, .touchpadTwistRight, .swipeLeft, .swipeRight, .swipeUp, .swipeDown: return true
+        default: return false
+        }
+    }
 
     /// Short English name for the interface.
     public var displayName: String {
@@ -47,7 +70,47 @@ public enum ControllerElement: String, Codable, CaseIterable, Hashable, Sendable
         case .leftStick: return "Left stick"
         case .rightStick: return "Right stick"
         case .touchpad: return "Touchpad"
+        case .touchpadSecond: return "Touchpad, 2nd finger"
+        case .touchpadSpread: return "Spread"
+        case .touchpadTwistLeft: return "Twist left"
+        case .touchpadTwistRight: return "Twist right"
+        case .swipeLeft: return "Swipe left"
+        case .swipeRight: return "Swipe right"
+        case .swipeUp: return "Swipe up"
+        case .swipeDown: return "Swipe down"
+        case .tilt: return "Tilt"
+        case .shake: return "Shake"
         }
+    }
+
+    /// The name on a given family's gamepad; positions are the same (A sits where
+    /// Cross sits). Without a device the DualSense names apply.
+    public func displayName(on family: ControllerFamily?) -> String {
+        guard family == .xbox else { return displayName }
+        switch self {
+        case .cross: return "A"
+        case .circle: return "B"
+        case .square: return "X"
+        case .triangle: return "Y"
+        case .l1: return "LB"
+        case .r1: return "RB"
+        case .l2: return "LT"
+        case .r2: return "RT"
+        case .l3: return "LS click"
+        case .r3: return "RS click"
+        case .create: return "View"
+        case .options: return "Menu"
+        case .home: return "Xbox button"
+        default: return displayName
+        }
+    }
+
+    /// Whether this family has the part. An Xbox pad has no touchpad, so no
+    /// touch, second finger, gestures or touchpad click; assignments on them stay
+    /// in the file and play again on a DualSense.
+    public func isPresent(on family: ControllerFamily?) -> Bool {
+        guard family == .xbox else { return true }
+        return !(self == .touchpad || self == .touchpadSecond || self == .touchpadButton || isTouchGesture)
     }
 
     public static func < (lhs: Self, rhs: Self) -> Bool {
@@ -56,7 +119,7 @@ public enum ControllerElement: String, Codable, CaseIterable, Hashable, Sendable
 }
 
 /// A position on a stick or the touchpad, normalized to -1…1, y up.
-public struct ControllerPoint: Equatable, Codable, Sendable {
+public struct ControllerPoint: Hashable, Codable, Sendable {
     public var x: Double
     public var y: Double
     public init(x: Double, y: Double) {
@@ -104,12 +167,29 @@ public struct ControllerState: Equatable, Sendable {
     }
 }
 
+/// The kind of gamepad behind a source (§13). Assignments are positional and
+/// the same file plays on every family; only names, drawing and the parts a
+/// family lacks differ.
+public enum ControllerFamily: String, Sendable, Equatable, CaseIterable {
+    case dualSense, xbox, generic
+}
+
 /// What a controller source reports to the runtime, in its own order.
 public enum ControllerInputEvent: Sendable, Equatable {
     /// A controller became the source's device. A fresh session id per connection.
-    case connected(session: UUID, name: String)
+    case connected(session: UUID, name: String, family: ControllerFamily = .dualSense)
     /// Complete state after one report. `sequence` grows within a session.
     case state(session: UUID, sequence: UInt64, time: Double, ControllerState)
     /// The device left; only this source's outputs are released.
     case disconnected(session: UUID)
+}
+
+/// Which motion inputs the effective plan plays (from Q to the controller
+/// source): the sensors run only while one of them is needed.
+public struct ControllerMotionDemand: Equatable, Sendable {
+    public var tilt: Bool
+    public var shake: Bool
+    public init(tilt: Bool = false, shake: Bool = false) { self.tilt = tilt; self.shake = shake }
+    public static let none = ControllerMotionDemand()
+    public var any: Bool { tilt || shake }
 }

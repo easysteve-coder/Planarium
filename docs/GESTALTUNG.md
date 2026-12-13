@@ -75,7 +75,7 @@ mindestens 10 pt und 4,5:1 Textkontrast. Unabhängige Bedienelemente halten
 mindestens 4 pt Abstand; native Segmente, die Teile eines Insert-Platzes
 und die zusammengehörigen Ebenenpfeile sind ausdrücklich gruppiert.
 Überlappungen sind auch innerhalb dieser Gruppen unzulässig.
-`LayoutGuardian` in `SickPLSMonitorTests` prüft Hauptansichten bei schmaler
+`LayoutGuardian` in `PlanariumAppTests` prüft Hauptansichten bei schmaler
 und breiter Breite, Labels an/aus und langen Namen im normalen Testlauf.
 Eigene Buttonflächen beziehen Darstellung und Auditwerte aus denselben
 Farbrollen (`auditedButtonSurface`); native Kontrollen aus AppKit.

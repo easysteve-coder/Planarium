@@ -1,7 +1,7 @@
 import XCTest
 import Foundation
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumPresets
 
 final class CompactSpatialTests: XCTestCase {

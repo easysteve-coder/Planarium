@@ -96,10 +96,15 @@ import PlanariumHostClockDSP
             appliedState = data
         } else { appliedState = nil }
     }
+    /// Counts real state writes: a restore may replace parameter objects and
+    /// ranges, so a parameter snapshot is valid for one generation only (P-A).
+    private(set) var stateGeneration: UInt64 = 0
+    /// Whether `applyState(data)` would write into the AU.
+    func wouldWriteState(_ data: Data) -> Bool { data != appliedState && !data.isEmpty }
     func applyState(_ data: Data) throws {
         guard data != appliedState else { return }
         // Empty domain data means no stored state, not a reset of this AU.
-        if !data.isEmpty { try unit?.setState(data) }
+        if !data.isEmpty { try unit?.setState(data); stateGeneration &+= 1 }
         appliedState = data
         appliedFingerprint = unit?.musicalStateFingerprint
     }
@@ -123,6 +128,9 @@ import PlanariumHostClockDSP
     }
     func scheduleBoundary() -> (any AUScheduleBoundary)? {
         unit?.scheduleBoundary(identity: identity)
+    }
+    func parameterBoundary() -> (any AUScheduleBoundary)? {
+        releaseStarted ? nil : unit?.parameterBoundary(identity: identity)
     }
     public func openEditor(title: String, offscreen: Bool = false, allowed: @escaping @MainActor () -> Bool = { true }) {
         guard !releaseStarted, allowed(), let unit else { return }
@@ -179,6 +187,8 @@ import PlanariumHostClockDSP
     private static func valid(_ size: NSSize) -> Bool {
         size.width.isFinite && size.height.isFinite && size.width > 1 && size.height > 1
     }
+    /// Read before release: the ring ends with the unit's render binding.
+    var lateNoteOns: UInt64 { unit?.lateNoteOns ?? 0 }
     func beginRelease() {
         releaseStarted = true; wantsEditor = false
         bypassMailbox?.cancel(); bypassMailbox = nil
@@ -186,5 +196,25 @@ import PlanariumHostClockDSP
         closeEditor()
         releaseEditor()
     }
-    func finishRelease() { hostClockBinding = nil; unit = nil }
+    /// The instance is released now. The plug-in object itself (with the host
+    /// clock binding it may still call) ends in a later main-actor job, in that
+    /// job's own autorelease pool: after `AudioHost.release` has drained the
+    /// editor objects in its pool, never in the job that closed the window
+    /// (owner crash 19.11.2026: Cardinal → Surge XT crashed in Cardinal code at
+    /// an autorelease pool pop). Shutdown does not wait for this end.
+    func finishRelease() {
+        let ending = PluginEnding(unit: unit, binding: hostClockBinding)
+        hostClockBinding = nil; unit = nil
+        guard ending.unit != nil || ending.binding != nil else { return }
+        Task { @MainActor in autoreleasepool { ending.end() } }
+    }
+}
+
+/// Holds a released plug-in until its later end; the last references go
+/// inside the ending job's pool, not when the job's closure is released.
+@MainActor private final class PluginEnding {
+    private(set) var unit: (any PluginUnit)?
+    private(set) var binding: PlanariumHostClockBinding?
+    init(unit: (any PluginUnit)?, binding: PlanariumHostClockBinding?) { self.unit = unit; self.binding = binding }
+    func end() { unit = nil; binding = nil }
 }

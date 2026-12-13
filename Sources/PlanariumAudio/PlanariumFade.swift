@@ -39,6 +39,7 @@ final class PlanariumFade: AUAudioUnit {
     func reset(sampleRate: Double, silent: Bool) { planarium_fade_reset(state, sampleRate, silent ? 1 : 0) }
     func request(silent: Bool) -> UInt32 { planarium_fade_request(state, silent ? 1 : 0) }
     func reached(_ token: UInt32) -> Bool { planarium_fade_reached(state, token) != 0 }
+    var invalidBlocks: UInt64 { planarium_fade_invalid_blocks(state) }
     func completionProbe(_ token: UInt32) -> @Sendable () -> Bool {
         { [storage] in storage.reached(token) }
     }

@@ -1,0 +1,22 @@
+{
+  "version": 3,
+  "name": "Szenen 01 Strophe und Refrain",
+  "summary": "Strophe: drei gehaltene Moll-Akkorde. Refrain: hellere Dur-Akkorde an denselben Stellen. Das kleine Feld ganz vorn wechselt die Szene.",
+  "velocity": 80,
+  "channels": [ { "id": "strings", "name": "Strings", "instrument": "apple.dls.strings", "effects": ["apple.reverb"], "levelDb": -9 } ],
+  "playArea": { "type": "rectangle", "xMinCm": -90, "xMaxCm": 90, "yMinCm": 40, "yMaxCm": 190 },
+  "regions": [
+    { "id": "am", "label": "Am", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": -60, "yCm": 95 }, "notes": ["A3", "C4", "E4"], "channel": "strings", "color": "#3F51B5", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "dm", "label": "Dm", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": 0, "yCm": 95 }, "notes": ["D4", "F4", "A4"], "channel": "strings", "color": "#3F51B5", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "em", "label": "Em", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": 60, "yCm": 95 }, "notes": ["E4", "G4", "B4"], "channel": "strings", "color": "#3F51B5", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "c", "label": "C", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": -60, "yCm": 95 }, "notes": ["C4", "E4", "G4"], "channel": "strings", "color": "#FFC107", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "f", "label": "F", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": 0, "yCm": 95 }, "notes": ["F4", "A4", "C5"], "channel": "strings", "color": "#FFC107", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "g", "label": "G", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 70 }, "transform": { "xCm": 60, "yCm": 95 }, "notes": ["G4", "B4", "D5"], "channel": "strings", "color": "#FFC107", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "wechsel", "label": "Szene wechseln", "shape": { "type": "rectangle", "widthCm": 40, "heightCm": 20 }, "transform": { "xCm": 0, "yCm": 175 }, "color": "#F44336", "play": { "kind": "scene", "action": "next", "dwellMs": 250 } }
+  ],
+  "scenes": [
+    { "id": "strophe", "name": "Strophe", "regions": ["am", "dm", "em"] },
+    { "id": "refrain", "name": "Refrain", "regions": ["c", "f", "g"] }
+  ],
+  "startScene": "strophe"
+}

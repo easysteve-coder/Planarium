@@ -1,6 +1,6 @@
 import XCTest
 import Foundation
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumDomain
 
 final class SpatialDocumentImporterTests: XCTestCase {

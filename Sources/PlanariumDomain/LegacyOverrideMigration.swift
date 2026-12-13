@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// M-1b-b3/M-2b2b1: Überträgt Zellaktionen auf das polare Geräteraster.
 /// Besitzer behalten ihre Herkunft und ursprüngliche Polaradresse; polar und

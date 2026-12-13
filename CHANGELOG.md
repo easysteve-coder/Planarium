@@ -2,6 +2,73 @@
 
 ## Unreleased
 
+**Busse und Aux-Kanäle wie in Logic (23./24.11.)**
+
+- Jeder Kanal hat unter den Effekten bis zu acht Sends: kleiner Drehregler für den Anteil
+  (−∞ bis +6 dB), daneben die Bus-Wahl (Bus 1–16) mit „Pre fader“, An/Aus und Entfernen.
+- Der erste Send auf einen Bus legt dessen Aux-Kanal an (rechts vor der Summe): eigene Effekte,
+  Lautstärke, Panorama, Mute und Solo, kein Instrument. Aux löschen nimmt seine Sends mit; Undo
+  holt beides zurück.
+- Solo wie in Logic: Ein Solo-Kanal hält seinen Hall hörbar; Solo auf einem Aux hört nur dessen Hall.
+- Presets mit Sends oder Aux-Kanälen werden im neuen Format 18 gespeichert, alle anderen bleiben
+  unverändert. Ältere Planarium-Versionen lehnen Format 18 ab.
+
+**Filterfahrten auf Effekten (P-A, 19.11.)**
+
+- Scanner-Ebenen und Controller können jetzt auch Parameter der Insert-Effekte eines Kanalzugs
+  steuern, z. B. den Cutoff eines Filters oder den Hallanteil („AU-Parameter“ → Effekt-Untermenü,
+  im Controller „Effect parameter“). Zwei gleiche Effekte bleiben getrennt ansprechbar, Umordnen
+  ändert nichts am Ziel.
+- Presets, die so etwas nutzen, werden im neuen Format 8 gespeichert; alle anderen bleiben im
+  bisherigen Format, Byte für Byte. Ältere Planarium-Versionen lehnen Format-8-Dateien ab, statt
+  die Effektziele still zu verlieren.
+
+**Controller schaltet Szenen und steuert den Arpeggiator (P-B, 18.11. spät)**
+
+- Neue Belegungsart „Scene switch“ (Stapel-Symbol): eine Taste, ein Trigger oder eine Wischgeste
+  wählt die nächste, die vorige oder eine bestimmte Szene, einmal je Druck.
+- Trigger und Sticks können Rate, Oktaven, Gate, Swing und Velocity eines Arpeggiators steuern
+  (Ausgang „Arpeggiator“ im Belegungsmenü). Loslassen gibt die Editor-Einstellung zurück.
+
+**Presets nach Kategorien (W1, 18.11. spät)**
+
+- Das Preset-Menü ist gegliedert: oben „All / Scanner / Controller presets“, darunter je Kategorie
+  ein Untermenü (First Steps, Harmony, Soundscapes & Filters, Rhythm & Arpeggio, Scene Pieces,
+  Controller, Templates), dann „My Presets“. Der Tooltip nennt, womit ein Preset gespielt wird.
+- Die Einteilung steht in `factory-catalog.json` neben den Werkspresets; die Presetdateien selbst
+  bleiben unverändert. Eine fehlerhafte Liste bringt die App nicht zum Absturz, sie zeigt einen
+  Hinweis und sortiert Unbekanntes unter „Other“.
+
+**Controller E4 · Touchpad mit zwei Fingern und Gesten (18.11. abends)**
+
+- Neu belegbar: zweiter Finger, Spreizen, Drehen links/rechts und Wischen in vier Richtungen; auf
+  der Bühne als kleine Felder unter dem Controller, mit der Maus spielbar. Der zweite Finger
+  erscheint als Ring auf dem Touchpad.
+- Ein Finger zählt erst, wenn beide Achsen gemeldet sind, und ein halbes Abheben gilt nie als
+  Bewegung (Geräteprobe: Achsen kommen einzeln).
+- Nach Panic, Überlast oder neuer Verbindung bleiben aufliegende Finger stumm, bis sie abheben.
+- macOS 12: Absturz beim Start behoben (Controller-Hintergrundempfang wird jetzt auf dem
+  Hauptthread eingeschaltet).
+
+**Owner-Befunde 18.11. · Feld, Fenster, Controller-Akku**
+
+- Zellen/Flächen: der Moduswechsel ist jetzt ein Schiebeschalter „Cells ◯ Surfaces“ (der Knopf steht auf dem
+  aktiven Modus, ein Klick schiebt um). Werkzeuggruppen überlappen nicht mehr (Contour pen/Scenes);
+  ein Test misst die echte Breite jeder Gruppe breit und schmal, mit und ohne Beschriftung.
+- Erkennung: Module stehen in Spalten ohne Lücken (Time direkt unter Room, Cells unter Fit) und
+  tragen ihre Verarbeitungsnummer 1–6; die Kopfzeile zeigt die Kurzfassung statt der Pfeilkette.
+- Die Spielfläche für Flächen reicht standardmäßig 5 m statt 2 m; das Messraster geht so weit mit.
+- Das Hauptfenster startet beim ersten Mal fast bildschirmfüllend (92 %, mittig, wie FIRSTofFIFTH)
+  und merkt sich danach Größe und Position.
+- Controller-Kopfzeile zeigt den Akku (rot unter 20 %, Blitz beim Laden).
+- Geräteprobe (Knopf mit Pulslinie in der Controller-Kopfzeile): 20 s Rohwerte von zwei Fingern und
+  Bewegung in eine Datei, nur lesend, spielt nichts.
+- Die Lichtleiste folgt dem gespielten Element auch, wenn Planarium im Hintergrund ist (die Farbe
+  kommt jetzt direkt aus dem Spielkern statt aus der Bildschirmanzeige).
+- Controller-Akkorde „bis zum nächsten halten“: nochmal drücken schlägt den Akkord neu an (vorher
+  klang erst nach einem anderen Akkord wieder etwas); auch gemeinsame Töne des nächsten Akkords
+  werden neu angeschlagen. Legato bleibt gleitend.
+
 **VORBEREITUNG-GERÄTETEST (18.11.)**
 
 - Diagnose-Messfenster misst den Controller: Meldungen pro Sekunde, Abstände (Aussetzer) und die

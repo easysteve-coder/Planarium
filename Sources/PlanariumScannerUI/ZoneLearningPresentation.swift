@@ -1,5 +1,5 @@
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 import PlanariumInput
 
 /// Wie der Lernvorgang einer Zone **benannt** wird — die Texte des
@@ -11,8 +11,8 @@ import PlanariumInput
 /// Lernvertrags aus SICK-030c/030c1. Hier entsteht **keine neue
 /// Heuristik**: kein eigener Profilzähler, kein eigener Fortschritt, kein
 /// zweiter Profileingang, keine Uhr und kein Timeout. Jede Zahl, die hier
-/// erscheint, kommt unverändert aus ``SickPLSControlCore/ZoneLearningState``
-/// beziehungsweise aus ``SickPLSControlCore/ZoneLearningConfiguration``.
+/// erscheint, kommt unverändert aus ``PlanariumScannerControlCore/ZoneLearningState``
+/// beziehungsweise aus ``PlanariumScannerControlCore/ZoneLearningConfiguration``.
 ///
 /// ## Warum die Texte hier stehen und nicht in der Ansicht
 ///
@@ -27,7 +27,7 @@ import PlanariumInput
 
 /// In welchem Schritt der Lernvorgang **dieser** Zone gerade steht.
 ///
-/// Eine eins-zu-eins-Übersetzung von ``SickPLSControlCore/ZoneLearningState``
+/// Eine eins-zu-eins-Übersetzung von ``PlanariumScannerControlCore/ZoneLearningState``
 /// plus dem Fall ``idle`` für „für diese Zone läuft gerade keiner".
 /// Bewusst ein eigener Typ: Die Oberfläche unterscheidet „armiert, aber
 /// noch kein Messwert" (`arming`) sichtbar von „Grundprofil läuft" — der
@@ -292,7 +292,7 @@ extension ZoneLearningApplyOutcome {
 ///
 /// **Nur lesbar.** Es entstehen hier keine neuen einstellbaren Vorgaben;
 /// die Werte kommen unverändert aus der bestehenden
-/// ``SickPLSControlCore/ZoneLearningConfiguration``. Sie stehen in der
+/// ``PlanariumScannerControlCore/ZoneLearningConfiguration``. Sie stehen in der
 /// Karte, damit ein späterer **realer** Fehlschlag deutbar ist, ohne dass
 /// jemand Rohdaten ansehen müsste.
 public struct ZoneLearningExplanation: Equatable, Sendable, Identifiable {
@@ -462,7 +462,7 @@ public struct ZoneLearningPresentation: Equatable, Sendable {
     /// Die Präsentation hat keine Invariante zu schützen (sie ist eine
     /// reine Ableitung), aber sie hat im Produktionsweg genau **eine**
     /// Entstehungsstelle: den Initialisierer oben, gespeist aus einem
-    /// echten ``SickPLSMonitorKit/ZoneLearningSession``. Damit das so
+    /// echten ``PlanariumKit/ZoneLearningSession``. Damit das so
     /// bleibt, ist dieser hier nicht öffentlich — einige Endlagen des
     /// Lernvertrags (etwa `candidateNotBuildable`) sind von außen
     /// strukturell unerreichbar und wären sonst ungeprüft.

@@ -1,7 +1,7 @@
 import XCTest
-import SickPLSCore
-import SickPLSControlCore
-import SickPLSSimulationLink
+import PlanariumScannerCore
+import PlanariumScannerControlCore
+import PlanariumSimulationLink
 @testable import PlanariumDomain
 
 final class SpatialDetectionPipelineTests: XCTestCase {

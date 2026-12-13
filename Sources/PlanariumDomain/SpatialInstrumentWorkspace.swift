@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Pure editor move.  It deliberately lives with the document model rather
 /// than the SwiftUI gesture so previews and keyboard moves cannot develop a
@@ -777,8 +777,11 @@ public struct SpatialInstrumentWorkspace: Codable, Equatable, Sendable {
         })
     }
 
-    public mutating func addScene(name: String? = nil) -> UUID {
-        let scene = SpatialScene(name: name ?? "Scene \(scenes.count + 1)", activeLayerIDs: activeNonControlLayerIDs)
+    /// `controllerLayerIDs`: the pad layers this scene plays (their mute state,
+    /// not the solo result); nil leaves the pad out of the scene.
+    public mutating func addScene(name: String? = nil, controllerLayerIDs: Set<UUID>? = nil) -> UUID {
+        let scene = SpatialScene(name: name ?? "Scene \(scenes.count + 1)", activeLayerIDs: activeNonControlLayerIDs,
+                                 activeControllerLayerIDs: controllerLayerIDs)
         scenes.append(scene)
         currentSceneID = scene.id
         return scene.id
@@ -789,9 +792,10 @@ public struct SpatialInstrumentWorkspace: Codable, Equatable, Sendable {
         updateScene(currentSceneID)
     }
 
-    public mutating func updateScene(_ id: UUID) {
+    public mutating func updateScene(_ id: UUID, controllerLayerIDs: Set<UUID>? = nil) {
         guard let index = scenes.firstIndex(where: { $0.id == id }) else { return }
         scenes[index].activeLayerIDs = activeNonControlLayerIDs
+        if let controllerLayerIDs { scenes[index].activeControllerLayerIDs = controllerLayerIDs }
     }
 
     public mutating func toggleSceneMembership(scene id: UUID, layer: UUID) {
@@ -924,7 +928,7 @@ public struct SpatialInstrumentWorkspace: Codable, Equatable, Sendable {
                     return true
                 case .midiEffectParameter, .audioUnitParameter, .audioUnitNote, .audioUnitAllNotesOff,
                      .audioUnitCC, .audioUnitProgramChange, .audioUnitPitchBend, .audioUnitChannelPressure,
-                     .sceneSwitch, .releaseLayer, .boolean:
+                     .sceneSwitch, .releaseLayer, .boolean, .chordVariation, .tempoTap, .controllerHaptic:
                     return false
                 }
             }

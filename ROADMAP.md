@@ -27,13 +27,13 @@ Offline-Nachweise: `SceneAuthoringTests`,
 
 Zusammengesetzt wird der Weg in **PlanariumApplication**:
 [PlanariumComposition.swift](Sources/PlanariumApplication/PlanariumComposition.swift);
-der App-Einstieg ist **SickPLSMonitor**:
-[SickPLSMonitorApp.swift](Sources/SickPLSMonitor/SickPLSMonitorApp.swift).
+der App-Einstieg ist **Planarium**:
+[PlanariumApp.swift](Sources/Planarium/PlanariumApp.swift).
 
 | Schritt | Zieltarget und Einstiegsdatei | Übergabe |
 | --- | --- | --- |
-| Scanner vorbereiten | **SickPLSCommissioningControl** · [StandardConnectionControlModel.swift](Sources/SickPLSCommissioningControl/StandardConnectionControlModel.swift), [StandardConnectionRun.swift](Sources/SickPLSCommissioningControl/StandardConnectionRun.swift) | Typisierter TX-Aufbau; echter Portschluss vor RX, kein TX am laufenden RX-Transport |
-| Scanner / Simulation einlesen | **PlanariumInput** · [InputOwner.swift](Sources/PlanariumInput/InputOwner.swift), [RXSession.swift](Sources/PlanariumInput/RXSession.swift); **SickPLSSimulationLink** · [SimulationLink.swift](Sources/SickPLSSimulationLink/SimulationLink.swift) | Dieselbe Byte-/Profilgrenze für beide Quellen; Reader → geordnete Profile an Q |
+| Scanner vorbereiten | **PlanariumScannerCommissioningControl** · [StandardConnectionControlModel.swift](Sources/PlanariumScannerCommissioningControl/StandardConnectionControlModel.swift), [StandardConnectionRun.swift](Sources/PlanariumScannerCommissioningControl/StandardConnectionRun.swift) | Typisierter TX-Aufbau; echter Portschluss vor RX, kein TX am laufenden RX-Transport |
+| Scanner / Simulation einlesen | **PlanariumInput** · [InputOwner.swift](Sources/PlanariumInput/InputOwner.swift), [RXSession.swift](Sources/PlanariumInput/RXSession.swift); **PlanariumSimulationLink** · [SimulationLink.swift](Sources/PlanariumSimulationLink/SimulationLink.swift) | Dieselbe Byte-/Profilgrenze für beide Quellen; Reader → geordnete Profile an Q |
 | Profil adaptieren und detektieren | **PlanariumDomain** · [FullScanProfileAdapter.swift](Sources/PlanariumDomain/FullScanProfileAdapter.swift), [SpatialDetectionPipeline.swift](Sources/PlanariumDomain/SpatialDetectionPipeline.swift), [DetectionStagePlan.swift](Sources/PlanariumDomain/DetectionStagePlan.swift) | Auf Q: Raum → Beams → Gruppen → Edge → Winkeltrennung → Core → Time → Repräsentant → Cells; bei Core Off liegt Time vor Beams (historische Semantik). Der Stufenplan ist die ausführbare Quelle |
 | Dokument bearbeiten / kompilieren | **PlanariumApplication** · [SpatialInstrumentRuntimeModel.swift](Sources/PlanariumApplication/SpatialInstrumentRuntimeModel.swift), [CanvasDocumentProjection.swift](Sources/PlanariumApplication/CanvasDocumentProjection.swift); **PlanariumDomain** · [InstrumentDocument.swift](Sources/PlanariumDomain/InstrumentDocument.swift) (`InstrumentCompiler`), [CompiledInstrument.swift](Sources/PlanariumDomain/CompiledInstrument.swift) | MainActor validiert vor History und Übernahme; musikalische Änderungen kompilieren, kompatible Metadaten übernehmen den bestehenden Index. Unveränderliches Compilat an Q. Diese Konfiguration steuert die Detektion; Dokumentbearbeitung ist kein Schritt je Profil |
 | Zellen / Musik / Lösekanten | **PlanariumRuntime** · [PerformanceRuntime.swift](Sources/PlanariumRuntime/PerformanceRuntime.swift), [OutputRouter.swift](Sources/PlanariumRuntime/OutputRouter.swift); **PlanariumDomain** · [PlayEngine.swift](Sources/PlanariumDomain/PlayEngine.swift) | Serielle Q besitzt PlayState und Ausgangsreihenfolge; [DisplayFrame.swift](Sources/PlanariumRuntime/DisplayFrame.swift) ist die Mailbox zur Anzeige, kein Rückkanal für Dokumentänderungen |
@@ -108,6 +108,53 @@ Stand liefern denselben Wert.
   Runtime-Befehl (`install(_:controller:)`); alte Pad-Besitzer werden an ihren alten Zielen gelöst,
   bevor irgendetwas des neuen Scannerplans klingt. Audio-Freigaben erfassen auch ausklingende
   Overlap-Töne und setzen die Regler des Controllers am betroffenen Kanalzug zurück.
+- **Presetformat 8 (19.11.):** gemeinsame Grenze für Insert-Parameterziele, später MIDI-Controller-
+  Quellen und Startprogramme. `PresetDocumentWriter` schreibt v6/v7 wie bisher und weicht nur bei
+  `PresetFormat8Required` (beim Kodieren irgendeines Teils, inaktive Zuweisungen eingeschlossen) auf
+  v8 aus; die expliziten v6/v7-Encoder lehnen solche Inhalte ab, v6/v7-Dateien mit Format-8-Feldern
+  werden abgelehnt. Gefrorener Leser `1176775` meldet `newerThanSupported(8)`. v8 gilt als eingefroren,
+  sobald Dateien nach außen gehen; MIDI-Quellen/Startprogramme müssen vorher hinein.
+- **Insert-Parameter (P-A, 19.11.):** `SpatialAudioUnitParameterTarget.insertID` (nil = Instrument).
+  Zustellung über den einen Strip-Port: `RetainedSchedule` hält eine Weiche Slot-ID → Parameter-
+  Schnappschuss (Block + Bereiche, auf Main nach Laden/Zustandswechsel erfasst), ersetzt nur auf Q
+  (`AudioRuntimeBoundary.onPerformanceQueue` → `PerformanceRuntime.perform`). Unbekannter, entfernter
+  oder ersetzter Slot = `.unbound`, nie ein anderer Slot; Komponentenprüfung bleibt. Während einer
+  Ausblendung bleibt die alte Kette samt Route gültig. Keine Neubindung des Notenports, kein Reset.
+  Der Schnappschuss hält seine AU, bis Q ihn verwirft.
+- **Szenen und Arpeggiator vom Controller (P-B, 18.11.):** `.sceneSwitch` mit `.constant` ist eine
+  Pad-Belegung ohne Ausgangsbesitz. Sie feuert einmal je echtem Druck (nie aus der Grundlinie
+  einer Verbindung, nach Panic, nach Layoutwechsel gehalten, nie wiederholt beim Halten); die
+  Engine reicht `next/previous/scene` als Anfrage, die Laufzeit löst sie auf Q gegen die aktuelle
+  Szene auf (`PlayInput.sceneAction`), danach gilt der bestehende Szenenvertrag (gehaltene Zelle
+  klingt bis zum Verlassen weiter). Release/Panic verwerfen ungelesene Anfragen. Arp-Parameter
+  (`.midiEffectParameter`) über Trigger/Stick: Wert nur solange das Element offen ist; Loslassen,
+  Panic, Stopp und Layoutwechsel geben die Editor-Einstellung zurück. Scanner und Pad steuern
+  nie denselben Kanalzug (Klasse „controls“ exklusiv).
+- **Werkskatalog (W1, 18.11.):** Kategorie und Eingabe (Scanner/Controller/beide) jedes
+  Werkspresets stehen in `Resources/factory-catalog.json`, nicht in der Presetdatei. Fehler im
+  Katalog fangen ab (Hinweiszeile, „Other“), nie ein Startabsturz. Das Menü lädt über die
+  Kennung (`representedObject`), nie über den Titel; der Filter „Scanner“/„Controller“ zeigt
+  „beide“ immer und die eigenen Presets immer; er ändert nie das geladene Dokument. Ein Test
+  prüft die Eingabe-Kennzeichnung gegen die tatsächlichen Belegungen der Datei.
+- **Touchpad, zweiter Finger und Gesten (E4, 18.11.):** Neue Elemente `touchpadSecond` (Fläche),
+  `touchpadSpread`, `touchpadTwistLeft/Right` (Weg 0…1) und `swipeLeft/Right/Up/Down` (Taste), hinten
+  an `ControllerElement` angefügt. Die Quelle liefert nur Fingerkontakte (`TouchContact`: Beginn bei
+  beiden Achsen ≠ 0, ein Messpunkt mit einer Achse = 0 hält die letzte bestätigte Position, so ist
+  ein Abheben nie eine Bewegung); Gesten leitet allein `TouchGestureTracker` im `ControllerEngine`
+  ab, nur aus frischen Touchdaten zur Berichtszeit; die Simulation setzt Gesten direkt. Wischen:
+  ein Finger, ≥ ¼ Fläche in ≤ 0,35 s, klare Richtung, genau eine Kante je Kontakt, gedrückt bis
+  zum Abheben, ein zweiter Finger bricht ab und löst. Spreizen/Drehen gegen die Grundlinie beim
+  Paarbeginn, Drehung stetig über ±180°, unter 0,15 kein Winkel. Panic, Überlast und Erstbericht
+  sperren aufliegende Finger bis zum Abheben; Layoutwechsel lässt die Gesten unberührt.
+  **Formatgrenze:** kein neuer Container. Belegt: der controllerfähige Leser von `5f80448` lehnt
+  Presets mit E4-Elementen ab (`invalidDocument`, voll/Vorlage/v7; Gegenprobe mit alten Namen
+  liest). Leser **vor** dem Controllerfeld ignorieren das ganze Feld — für sie gilt die Zusage
+  nicht; der E1-Strukturwechsel (`layers`) braucht dagegen den neuen Container (§10.2).
+- **Gerätestatus neben dem Musikpfad (E0, 18.11.):** Akkustand (alle 30 s und bei Verbindung) geht
+  nur an die Bühnenanzeige, nie über Q; er löst und startet nichts. Die Geräteprobe liest 20 s lang
+  Finger 1/2, Touchpadklick und Bewegungsrohwerte in eine CSV unter
+  `~/Library/Application Support/Planarium/Controller probes/`; Bewegungssensoren laufen nur
+  während der Probe und kehren danach in ihren vorigen Zustand zurück; sie spielt nichts.
 - **Verpasste Töne nach Renderpause:** Der Renderring verwirft ein geplantes Note-On, das mehr
   als 4096 Frames hinter dem gerenderten Sample liegt, statt es mit anderen auf Offset 0 zu legen;
   Note-Offs gehen immer hinaus, sofort-Noten sind ausgenommen (Zähler `planarium_note_ring_stale_ons`).
@@ -122,12 +169,156 @@ Stand liefern denselben Wert.
   geschrieben, wenn nicht leer (bestehende Presets bytegleich), beim Lesen validiert; Altformate
   bringen keine Zuweisungen. Änderungen sind Undo-Schritte.
 - Offene Verifikation: echter DualSense-Lauf (Bluetooth/USB, Lightbar, Touchpad-Nullpunkt, Latenz)
-  am Owner-Gerät mit Protokoll; Adaptive Trigger und Gyro sind vorgemerkte Ideen, nicht gebaut.
+  am Owner-Gerät mit Protokoll; Adaptive Trigger, Stoß und Vibration folgen als BEWEGUNG G2–G4.
+- **Neigung `tilt` (BEWEGUNG G1, Format 12):** Stick-Element aus den Bewegungssensoren, x = Seitenkippen,
+  y = Vor/Zurück, ±30° = ±1. Lage per Komplementärfilter in der Quelle (`TiltEstimator`): Drehrate zwischen den
+  Proben (Achsen/Vorzeichen aus den Owner-Proben 18.11.), Zug zur Schwerkraft nur bei plausiblen 0,7–1,3 g;
+  Lücke > 0,1 s, gleiche/rückläufige Zeit und Nicht-Zahlen erzeugen keinen Sprung. Keine Kompassrichtung.
+  Ein Motion-Handler für Probe und Spiel, eine Entscheidung (`MotionPlan`): Neigung spielt nur bei Bedarf (wirksamer
+  Pad-Plan spielt `tilt`, von Q je Änderung gemeldet, nicht im Schlaf, nie nach Beenden), verbundenem Gerät mit
+  Beschleunigung und Drehrate; Sensoren laufen dafür oder für eine Probe, danach voriger Zustand. Eine Probe spielt
+  nie eine sonst gesperrte Neigung. Benutzer-Stopp löst sie wie einen Stick, die nächste Messung spielt weiter;
+  nach dem Aufwachen neue Ruhelage. „Ruhelage setzen“ erscheint genau, solange die Quelle die Neigung spielt.
+  Sensor-Vorschau ohne aktive Ebene ist bewusst nicht gebaut. Erste plausible Probe = Ruhelage (gehaltene Lage liest
+  0/0); „Ruhelage setzen“ gibt die Neigung erst frei (ein Bericht ohne `tilt`), dann ab 0/0 weiter. Jeder
+  Bericht trägt die zuletzt gemessene Neigung; ohne Messung fehlt sie (Stick-Freigabe → Ruhewert). Nicht
+  gespeichert (Gerät reist). Ältere Container lehnen `tilt` beim Lesen und Schreiben ab.
+- **Tap Tempo per Taste (TAP, Format 13, Owner 21.11.2026):** Ziel `tempoTap` mit `.constant` auf Pad-Tasten/
+  -Triggern und MIDI-Quellen. Tippt je echtem Druck einmal (Regel und Menge wie Szenenknopf: nie aus gehaltener
+  Grundlage, gesperrtem Druck oder erneut im Halten; Stopp/Panic verwirft ungelesene Taps), sendet nichts, besitzt
+  keinen Ausgang, wird von Szenen nie geschaltet. Q meldet jeden Tap mit der Laufzeituhr-Zeit seines Berichts;
+  Main wendet dieselbe Tap-Regel wie die Taste T an (keine Wirkung bei empfangener externer Clock). Ältere
+  Container lehnen `tempoTap` beim Lesen und Schreiben ab; Werkspresets bleiben unter Format 13.
+- **Vibration als Ebene (BEWEGUNG G3a, Format 14):** Ziel `controllerHaptic` mit `.constant` (Taste, feste Stärke)
+  oder `.continuous` (Trigger/Stick/Neigung, Stärke = Weg) nur auf Pad-Teilen; Scanner und MIDI-Quellen lehnen ab.
+  Kein Ausgangsbesitz, keine Nachricht. Stärke = Maximum der offenen, nicht gesperrten Vibrationsebenen; Q meldet sie
+  nur bei Änderung (Hundertstel), 0 bei Loslassen, Sperre, Stop/Panic, Planwechsel, Schlaf und Beenden. Gerät:
+  `GCController.haptics` → eine CHHapticEngine je Verbindung, erst beim ersten Wert > 0 gestartet, beim Trennen/Stop
+  beendet. Q meldet (Session, Stärke); > 0 gilt nur für genau diese Pad-Session, 0 immer. `ControllerRumble` trennt
+  Wunsch und Motorzustand: Fehlstart/-änderung → still; Systemstopp/-reset → aktuellen Player stoppen, Gewünschtes neu
+  starten. Lehnt der Player das Stoppen ab, stoppt die Engine selbst; Starts bleiben gesperrt bis genau diese
+  Stop-Completion erfolgreich meldet (`EngineStopGate`, Token; Fehler → bis zweimal erneut, dann still für die
+  Verbindung). Am DualSense noch unerprobt (Owner-Test). Taktpuls (G3b) folgt mit eigenem Vertrag.
+- **Taktpuls (BEWEGUNG G3b, Format 16):** `ControllerDocument.beatPulse` (aus = nil, Wire ohne Feld): jeder Schlag
+  (Taktanfang voll, sonst 60 %) oder nur Taktanfang, 1–16 Schläge, Stärke 5–100 %, Licht ja/nein. Reine Rückmeldung,
+  nie Note/Gate/MIDI. Quelle `HostMusicalClock` (Senden/Empfangen, Clock aus = kein Puls); Timeline-Wecken nur bei
+  Start/Stopp/Sprung/Richtung/Continue, Phase über `timelineRevision`, Starts über `startCount` (intern Start oder
+  Neustart, extern nur FA/FB; Rückkehr nach Verlust zählt nicht). Puls 60 ab Schlagfrist; verspätet nur Rest, < 5 ms
+  übersprungen, nie nachgeholt; nur der anstehende Schlag behält bei Tempo-Neuplanung seinen Rest. Panic und
+  Benutzer-Stopp sperren bis zum nächsten echten Start; Schlaf, Trennen, Einstellungs- und Presetwechsel beenden den
+  laufenden Puls sofort, Wiedereinstieg am nächsten frischen Schlag. Gerät: `ControllerPulseRequest`
+  {Session, Stärke, Farbe, Ende} getrennt von Ebenenhaptik/-farbe, nur eigene Session, endet am Gerät selbst; Motor =
+  max(Ebene, Puls); Blitz weiß über Farbe, bernstein über Weiß/hell. Reale Wahrnehmung/Latenz: Geräteabnahme.
+- **Stoß (CONTROLLER-ABSCHLUSS R1, Format 17):** Element `shake` (Taste, Bewegung). `ShakeDetector` in der Quelle,
+  Schwellwertheuristik auf |a| inkl. Schwerkraft (keine kalibrierte Stoßstärke): scharf nur nach ruhiger Probe
+  (0,8–1,2 g) ≥ 250 ms nach letztem Loslassen; Druck ab 2 g (entschärft), Loslassen ab ≤ 1,4 g frühestens 40 ms
+  nach Druck, beides aus echten Proben; Lücke > 100 ms löst und entschärft, Rückwärtszeit entschärft, nichts
+  nachgeholt. Eigener Motor (Ebene/Puls) und 200 ms danach sperren und entschärfen (eine dauernde Vibrationsebene
+  macht den Stoß absichtlich unbrauchbar). Impulsvertrag wie MIDI-Impuls: die Engine öffnet den Stoß genau für die
+  Auswertung des Berichts, in dem er neu erscheint, und schließt ihn im selben Schritt (Codex R1 P2): fester CC
+  einmal und sofort zurück, Umschalten einmal, Szene/Tap einmal; weitere Berichte mit noch hohem Sensor feuern
+  nichts, nie blockiert (kein Halten). Noten nur Halten/Umschalten; keine Fahrt, keine Akkordvariation, keine
+  Vibration (Compiler + Karte). Bedarf getrennt
+  (`ControllerMotionDemand` tilt/shake), Stoß braucht kein Gyro; Probe allein spielt nichts. Echte Owner-Proben
+  (bis 1,78 g beim Kippen) lösen keinen Stoß aus. Reale Stoßstärke/Haptiktrennung: Geräteabnahme.
+- **Adaptive Trigger (CONTROLLER-ABSCHLUSS R2, kein Format):** `ControllerTriggerFeel.of` leitet je L2/R2 aus dem
+  effektiven Plan ab (`playable`: Szene/Mute/Solo/abgewiesene Claims angewandt), oberste Ebene entscheidet: Fahrt
+  Druckpunkt = echte Gate-Öffnung max(untere Abschnittskante, Ebenen-/Dokumentschwelle) (Codex R2 B); erreicht die
+  Schwelle den Abschnitt nie = aus. Fahrt (`.continuous`) = gleichmäßiger Widerstand 0,25 ab Druckpunkt; sonst Klick
+  (Weapon) 0,6 von Druckpunkt −0,12 bis Druckpunkt; keine Ebene = aus.
+  Nur macOS-11.3-Modi (feedback/weapon/off); Mehrpositionsprofile (12.3) nicht benutzt. Q veröffentlicht
+  `ControllerTriggerRequest{Session, l2, r2}` nur bei Änderung (Session nil ⇔ beide aus); Panic und Benutzer-Stopp
+  sperren beide bis ein späterer, von der Engine angenommener Bericht (eigene Session, neuere Sequenz; Codex R2 A)
+  den jeweiligen Trigger ≤ 0,02 zeigt; Schlaf/Beenden/kein Pad = aus. Gerät:
+  Gefühl nur an die eigene Session, aus immer; nur Änderungen; Verbinden setzt aus, Trennen schreibt aus ans alte
+  Pad vor Freigabe der Referenz; `mode`/`status` werden nicht als Bestätigung gelesen. Kein Vibrationsmodus am
+  Trigger, daher keine eigene Stoßsperre (Widerstand wirkt nur passiv). Reale Kraft/BT: Geräteabnahme.
+- **Gezeichnete Stickfläche (CONTROLLER-ABSCHLUSS R3, Format 17):** Zone `.region(points:)`: ein einfaches Polygon,
+  3–32 Ecken im Stickquadrat −1…1 in ganzen Tausendsteln, Abstand ≥ 0,02, Fläche ≥ 0,005, keine Kreuzung/Berührung/
+  Faltung, beide Umlaufrichtungen; Prüfung erst Anzahl/Werte, dann Geometrie (`PlanarPolygon` in MusicCore, neutral,
+  ohne Scanner-Raster); Leser lehnt > 32 Ecken vor der Geometrie ab; nur Stick/Touchpad/Neigung. Spielpunkt radial
+  auf den Einheitskreis projiziert ((1,1) = Vollausschlag 45°); Ecken außerhalb des Kreises lassen die Fläche den
+  Rand erreichen (nur Ecken im Kreis ließen den Rand zwischen zwei Ecken unspielbar). Eintritt aus echter Lage innen
+  (Rand inklusive), Austritt erst min(0,03, √Fläche/4) jenseits der nächsten echten Kante; Totzone und
+  Kontaktverlust schließen; jeder Löseweg (Stopp, Panic, Trennen, neue Session) leert den Randzustand, geänderte
+  Form oder anderes Element beginnt neu (kein alter Rand), Umbenennen behält (Codex R3 A). Überlappende Flächen
+  spielen gemeinsam wie Felder (Codex R3: kein neues exklusives „oben gewinnt“; gemeinsame Regler behalten ihren
+  oberen Besitzer). Aktivierung je Ebene fest (Zone 64 000, Routing unterscheidet). Editor: Zeichenentwurf nur im
+  Editor (Klick = Ecke, Ziehen = Ecke verschieben, letzte Ecke weg, verwerfen), Übernehmen nur gültig, als eine
+  Änderung/ein Undo, nie auf gelöschte/gesperrte/umgezogene oder inzwischen anders gezonte Ebene; während des
+  Zeichnens ist die Ebenenwahl gesperrt und der Entwurf nennt seine Ebene (Codex R3 B); Teil außerhalb des Kreises
+  blass; der Livepunkt zeigt den projizierten Spielpunkt (Codex R3 C).
+- **Anspiel-Reservierung (R4a, lokal, kein Format; Owner 22.11.: „Strip exklusiv“):** `auditionStrip` im
+  Instrumentmodell (kein Undo, kein Dokument). `CompiledInstrument.reserving(_:)` ersetzt die Reservierung (keine
+  Ansammlung) und macht Routings mit reserviertem Strip (inkl. Insert-/Arp-/AU-Parameter) unverfügbar;
+  `outputClaims` stellt `PlayingSourceID.audition` für Noten und Controls des Strips an die erste Stelle, der Scanner
+  beansprucht dort nichts → Pad/MIDI-Ebenen dort sind Konflikte („reserved for the audition keyboard“). Jeder Plan
+  trägt die Reservierung; fehlt der Strip im neuen Dokument, endet sie. `setAuditionStrip` installiert Scanner, Pad
+  und MIDI als EINE Q-Änderung. Scanner (`PlayState.install`): geänderte Reservierung ist eine lokale Planänderung
+  derselben Revision (kein Frühausstieg); neu reservierter Strip verliert nur seine Besitzer (Noten, Halten,
+  Umschalten, Nachklang, geplante Offs), andere Strips behalten Halten/Umschalten/Szenen; freigegebener Strip sperrt
+  je Routing jede in dem Moment gehaltene Fläche (`reservationBlocks`: Repräsentant inkl. Zeiger, jeder
+  akzeptierte Kontakt genau wie die Zellstufe ihn erhielt – `DeviceLatticeSelection.contacts` mit eigener MMK-Spanne,
+  keine zweite Quantisierung –, Control- und Eintrittsträger), bis kein Träger
+  der Ebene sie mehr hält; die Sperre gilt auch für die getrennten Toggle-/Eintrittswerte (Codex R4a A/B). Ein
+  neuer Kontakt anderswo spielt sofort. Runtime: Arp und Notenpläne nur der wechselnden Strips gelöst;
+  Standardcontrols dort (CC64, CC1, Kanaldruck 0, Bend Mitte, soweit bewegt) zurück, kein AllNotesOff, andere
+  Strips unberührt (Codex R4a C). Pad/MIDI: vorhandener kept/block-Pfad (gehaltene Taste schlägt nach Freigabe
+  nicht neu an).
+- **Anspiel-Keyboard (R4b, `AuditionKeyboardEngine`, Quelle `PlayingSourceID.audition` in der Registry):** spielt
+  den Strip, den der installierte Plan reserviert (Ziel folgt jedem Install auf Q), echte Tonhöhe und Anschlag auf
+  Kanal 1 des Strips, keine Zuordnung, kein Programmwechsel. Taste = Eingangskanal + Note; ein Off auf anderem Kanal
+  beendet keine gehaltene Taste, die Ausgangsnote endet erst ohne haltende Taste; Velocity 0 = Off; zweites On =
+  Off, dann On. Sustain (CC64), Pitchbend, Modrad (CC1) gehen direkt an den Strip; jedes Lösen bringt bewegte
+  Controls am alten Ziel in Ruhe. Neues Ziel, Verlust/neue Sitzung, Überlast, Panik, Stopp, Schlaf, Beenden,
+  neues Preset und Audiolösung des Strips beenden alles am alten Ziel einzeln; nichts wandert mit. Panik-
+  Fußschalter-Adressen spielen nie. Die Noten laufen über `soundingEvents` in den Arpeggiator des Strips
+  (Owner 22.11. „Durch den Arpeggiator“); der Strip zählt zu `ownedNoteStrips`, sein Kanal zu den
+  Quellcontrols (scannerlokale Lösungen schonen ihn). Jedes Lösen verwirft auch eine halb empfangene Nachricht
+  samt Running Status (Codex R4b).
+- **Anspiel-Bindung und Mixer (R4c):** `AuditionKeyboardInputModel` (Einstellungen → Performance → „Audition
+  Keyboard“, UserDefaults, nie im Preset): ein CoreMIDI-Eingang, „connected“ vor dem ersten Byte, Bytes direkt an
+  Q als `.audition`, Verlust beendet die Sitzung, Wiederfinden über ID oder eindeutigen Namen. Exklusiv: eine
+  MIDI-Controller-Quelle auf demselben Eingang öffnet nicht (`reservedForAudition`, „Used by the audition
+  keyboard“); beim Wechsel erst alte Route zu, dann Controller-Quellen nachziehen, dann neue Route auf. Panik-
+  Auslöser und Bühnentasten auf dem Eingang spielen nie (`reservedOn`, bei deren Änderung neue Sitzung). Exklusiv
+  ist der zuletzt aufgelöste, offene Eingang (`exclusiveEndpoint` gespeichert, keine frische Auflösung); jeder
+  neu genommene Eingang – auch Namens-Fallback nach Verlust – schließt erst die Controller-Quellen dort; kehrt die
+  Original-ID neben dem offenen Fallback zurück, bleibt die Route samt Sperre (Codex R4c A). Die Bühne meldet
+  ihre Tastenreservierung bei jedem (Wieder-)Verbinden inkl. Verlust/Fallback vor dem Scharfschalten
+  (`reservedEndpoint`, Codex R4c B). Mixer:
+  Klaviatur-Piktogramm je Strip setzt/löst `auditionStrip` (kein Undo/Dirty), orange wenn aktiv; Kopf „Keyboard →
+  <Kanal>“; im Performance-Lock nur Rückgabe möglich. Bilder `.agent_handoff/runs/audition-mixer/`.
+- **Werkzeugleiste in Bereichen (Owner 22.11.2026, „Bereich zuklappen“):** Reihenfolge Draw (Flächen- bzw.
+  Zellwerkzeuge + Konturstift; im Zelleditor auch die Zellgröße), Cells/Surfaces, View (Hand, Messraster im
+  Flächeneditor, Ansicht/Zoom/Spiegeln), Display (vier Anzeigeschalter), Anspielen. Kopf je Bereich klappt auf ein
+  Symbol mit Pfeil; Zustand in `WorkspacePreferences.collapsedFieldToolbarSections` (lokal, nie im Preset).
+  Zuklappen ändert kein Werkzeug; Tastenkürzel wirken weiter. Passt ein Bereich offen nicht in die tatsächliche
+  Feldbreite (z. B. Scanner neben Controller in Both, ~200 pt), bleibt er gefaltet und sein Kopf zeigt die Werkzeuge
+  in einem Popover; gespeicherter Zustand bleibt unberührt (Codex 093d0f7). Reservierte Breiten gemessen (≤ 12 pt
+  Luft). Höhe: breit wie vorher, bei 520 pt 4 pt mehr (Hand-Knopf 32 pt in der View-Zeile). Bilder
+  `.agent_handoff/runs/werkzeug-bereiche/`.
+- **Stickfahrt (STICKFLÄCHE S1, Format 15):** `.continuous(…, span:)` – `nil` = Vollachse (Altbestand, Wire ohne
+  Feld, Ruhe positionell Mitte), `halfAxis` = clamp(x·cos θ + y·sin θ) (Ruhe = erster Endpunkt), `radial` =
+  Abstand zur Mitte (Richtung ignoriert, Ruhe = erster Endpunkt). Eine Funktion für Spiel- und Ruhewert
+  (`ControllerEngine.sweepFraction`/`restFraction`/`shaped`). half/radial nur Stick/Touchpad/Neigung; Trigger,
+  Tasten, MIDI-Quellen und Scanner lehnen ab; Format 15 an Lese- und Schreibgrenze, unbekannte Spanne abgelehnt.
+  Übergabe und Quellenreset (PB neutral, CC1/64/Aftertouch 0) unverändert. Karte: Pitchbend am Stick in Ruhe neutral
+  (Vollachse 0…1 linear, half/radial ab 0,5); nichtlineare Kurve bei Stick-PB nicht angeboten.
+- **Felder nach Winkel und Abstand (STICKFLÄCHE S2, Format 15):** Zone `.segment(index, count, inner, outer)`,
+  count 1…16, Abstände in ganzen Tausendsteln, Band ≥ 0,1, nur positionell. Raster = (Element, count): ein Sektor
+  (Hysterese ≤ halbe Sektorbreite) und ein Abstandsabschnitt je Raster; Abschnittsgrenzen = alle Feldgrenzen des
+  Rasters plus 0 und 1 (Lücken sind eigene Abschnitte), unten inklusive, 1 inklusive, Hysterese
+  min(0,03, ¼ Abschnitt, ¼ Nachbar). Feld offen ⇔ Sektor = index und Band überdeckt den Abschnitt: disjunkte Felder
+  haben genau einen Gewinner, Wechsel = Ende + Neueintritt; Überlappung spielt gemeinsam. Aktivierung
+  30000 + index·1001 + inner‰. Gate (Totzone, Verlust, Panic, Install) unverändert und löscht die Raster. Editor:
+  Ringe 1–4 teilen die spielbare Strecke (Stick ab `enterRadius`, Touchpad ab 0), Felder werden nie umgedeutet;
+  unter `exitRadius` „unerreichbar“ (rot gestrichelt), unter `enterRadius` „nicht aus der Ruhe“.
 
 | Zustand | Verbindlicher Besitzer / Leser | Thread und Übernahme | Persistenz / History |
 | --- | --- | --- | --- |
 | Dokument / Revision | `SpatialInstrumentRuntimeModel`; Canvas, Presets, Compiler lesen | MainActor; `commit` validiert und kompiliert oder verwendet den kompatiblen Index vor `install`; Compilat auf Q erst nach Install-Befehl gültig | Presetinhalt; Revision ist keine Dateiidentität |
-| Auswahl / ausgewählte Ebene | **SickPLSMonitorKit** · [CanvasSession in CanvasOwners.swift](Sources/SickPLSMonitorKit/CanvasOwners.swift); Feld/Inspector lesen Projektion. `CanvasInspectorModel` hält vorbereitete Interaktion, `CanvasLayerListModel`/`CanvasLayerSelectionModel` ausschließlich abgeleitete Listen-/Zeilenanzeige | MainActor; akzeptierter Befehl oder explizite Auswahl; Dokumentprojektion ist keine zweite schreibbare Dokumentkopie | Ansicht; reines Auswählen kein Undo. Save übernimmt ausgewählte Ebene, History stellt Auswahl nur nach ihrem bestehenden Vertrag wieder her |
+| Auswahl / ausgewählte Ebene | **PlanariumKit** · [CanvasSession in CanvasOwners.swift](Sources/PlanariumKit/CanvasOwners.swift); Feld/Inspector lesen Projektion. `CanvasInspectorModel` hält vorbereitete Interaktion, `CanvasLayerListModel`/`CanvasLayerSelectionModel` ausschließlich abgeleitete Listen-/Zeilenanzeige | MainActor; akzeptierter Befehl oder explizite Auswahl; Dokumentprojektion ist keine zweite schreibbare Dokumentkopie | Ansicht; reines Auswählen kein Undo. Save übernimmt ausgewählte Ebene, History stellt Auswahl nur nach ihrem bestehenden Vertrag wieder her |
 | Undo / Redo | `SpatialInstrumentRuntimeModel`; Menü/Canvas lesen | MainActor; nach erfolgreicher Validierung und ggf. Kompilierung, Coalescing an Bearbeitungsgrenzen | Eine Sitzungshistory; keine zweite im Inspector/Canvas |
 | Runtime / aktive Szene / Zellen | `PerformanceRuntime` / `PlayState`; Anzeige liest Mailbox | Q; FIFO für Profile und Befehle, asynchrone Main-Rückmeldung mit Revision/Szenengeneration | Flüchtig; Spielen gespeicherter Szenen erzeugt kein Dirty. Nur die noch unveränderte Runtime-Projektion von Szene/Aktivität wird beim Inhaltsvergleich neutralisiert; echte Aktivitäts-/Inhaltsänderungen bleiben sichtbar. Explizites Save darf die aktuelle Startszene übernehmen |
 | Ausgänge / klingende Noten | `OutputRouter` auf Q; `AudioHost` / `MIDIPortOwner` halten Ressourcen | Senden und Retire auf Q; erst Quittung an Main erlaubt Transport-/Instanzfreigabe | Flüchtige Noten-/Portbelege; Routings und Ziele im Dokument |
@@ -135,11 +326,11 @@ Stand liefern denselben Wert.
 | Audioausgang / Ein-Zustand | `AudioOutputDeviceControlModel`; Kanalzüge lesen denselben Besitzer | MainActor; CoreAudio-Geräteliste/Systemziel ereignisgebunden, Callback nur Mailbox; bestehender Audio-Retire vor Gerätewechsel. Wiederkehrendes Gerät wird angeboten; keine automatische Rückschaltung im Spiel | App-Einstellung nach stabiler UID, kein Preset. Ein-Zustand überlebt Start/Update, Schlaf und Beenden; expliziter Stop speichert Aus. Fehlendes Startgerät: Hinweis, zunächst kein Ton. Strip zeigt reale nominale Geräterate; Karten-Picker bleibt Kanal-Verarbeitungsrate |
 | AU-Editor / nativer Bypass | `PluginInstance` / `AudioHost` | Editor nur nach expliziter Strip-Auswahl und geladenem Zustand, Auswahl-Lease + Perform-/History-Sperre auch bei spätem Editor-Callback. Offizieller `shouldBypassEffect`-Weg, inklusive v2-Brücke; Callback nur Bool-Mailbox, gebündelt Main, Abmeldung vor Release | Nativer Bypass ist reine Anzeigeübernahme; kein versteckter Undo-/Dokumenteintrag. Strip-Klick setzt den dokumentierten Bypass ausdrücklich. Keine proprietäre Parameternamens-Heuristik |
 | Presetentscheidung / Dateiidentität | **PlanariumPresets** · [PresetControlModel.swift](Sources/PlanariumPresets/PresetControlModel.swift) | MainActor; Anfrage-ID + Revision + semantischer Snapshot inkl. Plug-in-Zustand/Beschreibung vor Save/Load | Ladecheckpoint flüchtig; atomare Dateiablage ist keine allgemeine Transaktion externer Wirkungen |
-| Scanner-Portbesitz | `InputOwner` / [SerialPortOwnership.swift](Sources/SickPLSCommissioning/SerialPortOwnership.swift); Setup und RX beanspruchen über diese Grenze | MainActor; echter Close-/Release-Beleg des Reader-/TX-Wegs vor neuer Übernahme | Sitzung; weder Preset noch Undo; ein Profil- und ein Portfreigabeabonnement |
+| Scanner-Portbesitz | `InputOwner` / [SerialPortOwnership.swift](Sources/PlanariumScannerCommissioning/SerialPortOwnership.swift); Setup und RX beanspruchen über diese Grenze | MainActor; echter Close-/Release-Beleg des Reader-/TX-Wegs vor neuer Übernahme | Sitzung; weder Preset noch Undo; ein Profil- und ein Portfreigabeabonnement |
 | Raumkontur | `SpatialInstrumentRuntimeModel` hält Sitzungsevidenz; Q erhält Wertkopie, Fit/Anzeige lesen | Eingangsabzweigung nimmt profilzeitgebunden auf eigener Queue auf; Main übernimmt Fortschritt/Ergebnis, `runtime.roomContour` auf Q; Abbruch erhält vorherige Kontur | Kontur, Filterzustand und Toleranz gelten für den Programmlauf; Presetwechsel erhält sie. Fit verändert dagegen dokumentierte Zellen mit Undo |
 
 Die Ablehnungsgrenze (Dokument, Auswahl, ganze History, Runtime, aktive Ausgaben)
-ist in [DocumentEditingContractTests.swift](Tests/SickPLSMonitorTests/DocumentEditingContractTests.swift)
+ist in [DocumentEditingContractTests.swift](Tests/PlanariumAppTests/DocumentEditingContractTests.swift)
 und [PresetProductionTests.swift](Tests/PlanariumPresetsTests/PresetProductionTests.swift)
 belegt. Nach akzeptierter Dokumentübernahme können externe Audio-/Dateischritte
 separat fehlschlagen; ein vollständiger Rollback wird dafür nicht zugesagt.
@@ -165,7 +356,7 @@ Leistungszusage. Fakes, synthetische Profile und Offline-Hosting sind kein reale
 
 | Produktaussage | Implementiert (Commit / Code) | Automatisch geprüft (Testdatei · Filter für obigen Befehl / Umfang) | Real bestätigt |
 | --- | --- | --- | --- |
-| USB-Autostart, Vollscan mit 361 Punkten bei 25 Hz | `7f4edc2` · `StandardConnectionControlModel` / App-Einstieg oben | [StartRoomTests.swift](Tests/SickPLSMonitorTests/StartRoomTests.swift) · `StartRoomTests.testSceneUSBWatchUsesSharedSetupRouteAndStopsWatchingOnCancellation` (Fake-Ports) | **Teilbeleg:** Supervisor, Build 926, 14.10.2026: Autostart nach manuellem Reset, danach erneuter Start erfolgreich; kein Dauerlauf. [Geräteprotokoll/Befund](.agent_handoff/befunde-owner-test-842.md#supervisor-gerätelauf-14102026-2255-build-926-start-raum). Automatischer Reset bei `a0 02` offen |
+| USB-Autostart, Vollscan mit 361 Punkten bei 25 Hz | `7f4edc2` · `StandardConnectionControlModel` / App-Einstieg oben | [StartRoomTests.swift](Tests/PlanariumAppTests/StartRoomTests.swift) · `StartRoomTests.testSceneUSBWatchUsesSharedSetupRouteAndStopsWatchingOnCancellation` (Fake-Ports) | **Teilbeleg:** Supervisor, Build 926, 14.10.2026: Autostart nach manuellem Reset, danach erneuter Start erfolgreich; kein Dauerlauf. [Geräteprotokoll/Befund](.agent_handoff/befunde-owner-test-842.md#supervisor-gerätelauf-14102026-2255-build-926-start-raum). Automatischer Reset bei `a0 02` offen |
 | Detektionsstufen einschließlich Edge/Core | `cc3802d`, `a57ac9d` + Korrektur `87a69ea` · `SpatialDetectionPipeline` / Stufenplan oben | [DetectionStageRegressionTests.swift](Tests/PlanariumDomainTests/DetectionStageRegressionTests.swift) · `DetectionStageRegressionTests.testMovingCoreIsSmoothedBeforeCellChoiceAndMeasuredExitReleasesNote`; [EdgePointCoreTests.swift](Tests/PlanariumDomainTests/EdgePointCoreTests.swift) · `EdgePointCoreTests` (synthetisch) | offen: unabhängige Owner-Aufnahmen fehlen; Replay-Hashes sind selbst erzeugte Regressionserwartungen |
 | Zellwahl / Noten bei unterstützten Profilgeometrien | `3f6db2a` · `PlayEngine` / `FullScanProfileAdapter` oben | [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testFullScan361PlaysThroughProductionRoot` (Reader-/MIDI-/AU-Fakes; weitere Geometriefälle in derselben Klasse) | offen für diesen Checkout; Testname „Scanner“ bezeichnet dort einen Fake-Reader |
 | Halten / Toggle / Schutzzeit | `2bf3500`, `f0fe290` · [SpatialNoteLedger.swift](Sources/PlanariumDomain/SpatialNoteLedger.swift) / `PlayEngine` | [HaltenToggleRuntimeTests.swift](Tests/PlanariumRuntimeTests/HaltenToggleRuntimeTests.swift) · `HaltenToggleRuntimeTests.testCompleteReleaseMatrixThroughMIDIFakeAndAUFakeAt90And361` und `HaltenToggleRuntimeTests.testGuardUsesProfileTimeOnBothFakeOutputsAndDiscardsEarlyEntry` | offen: Owner-Abnahme der aktuellen Löse-/Defaultmatrix |
@@ -173,14 +364,14 @@ Leistungszusage. Fakes, synthetische Profile und Offline-Hosting sind kein reale
 | AU-Hosting / unabhängige Kanalzüge | `f3e5fb7` · `AudioHost` / `AVAudioGraph` oben | [ChannelMixerHostTests.swift](Tests/PlanariumAudioTests/ChannelMixerHostTests.swift) · `ChannelMixerHostTests.testSeparateInstancesSchedulesSoloAndSnapshotPreserveEachStrip` (Fakes); [ChannelMixerOfflineTests.swift](Tests/PlanariumAudioTests/ChannelMixerOfflineTests.swift) · `ChannelMixerOfflineTests.testAppleHeldChordAndIndependentMelodySoloMuteAndSumOffline` (Apple-AUs offline) | offen: reales Hören, Drittanbieter-Lastmessung (KZ-4); Offline-AU ist kein Treiber-/Bühnenbeleg |
 | Presets V6: Mischpult / opake Zustände / Harmonievorlage | `f3e5fb7` · [InstrumentPresetV6.swift](Sources/PlanariumPresets/InstrumentPresetV6.swift) | [PresetV6Tests.swift](Tests/PlanariumPresetsTests/PresetV6Tests.swift) · `PresetV6Tests.testAllStripsMasterOpaqueStatesAndSummaryRoundTripAndTemplatePreservesMixer` (synthetische Zustände) | offen: Dateitreue mit lebenden Drittanbieter-Editorzuständen |
 | Save/Discard verwirft veraltete Ladeentscheidungen | `827601d` · `PresetControlModel` oben | [PresetProductionTests.swift](Tests/PlanariumPresetsTests/PresetProductionTests.swift) · `PresetProductionTests.testPendingDiscardRejectsRevisionEvenWhenUndoRestoresIdenticalSemantics` (MainActor/Dateifixture) | offen: native Dialog- und Editorbedienung in Build 943; gebautes Bundle allein reicht nicht |
-| MIDI-Clock senden | `89321ad` · `MIDIClockDriver` oben | [MIDIClockTests.swift](Tests/SickCoreMIDIOutputTests/MIDIClockTests.swift) · `MIDIClockTests.testTenMinutesWithTempoChangesAndIrregularPlanningHaveZeroGridDrift` (synthetische Zeit, Fake-Sink; zehn simulierte Minuten) | offen: MainStage/Kabel/Bluetooth im Owner-Aufbau |
-| MIDI-Clock empfangen / Transportverlust | `e71c264` · `MIDIClockReceiver` oben | [MIDIClockReceiverTests.swift](Tests/SickCoreMIDIOutputTests/MIDIClockReceiverTests.swift) · `MIDIClockReceiverTests.testStartStopContinueLossAndRecoveryPreserveMusicalPosition` (synthetische Pakete/Zeit) | offen: externe Clockquelle im Owner-Aufbau |
+| MIDI-Clock senden | `89321ad` · `MIDIClockDriver` oben | [MIDIClockTests.swift](Tests/PlanariumMIDIContractTests/MIDIClockTests.swift) · `MIDIClockTests.testTenMinutesWithTempoChangesAndIrregularPlanningHaveZeroGridDrift` (synthetische Zeit, Fake-Sink; zehn simulierte Minuten) | offen: MainStage/Kabel/Bluetooth im Owner-Aufbau |
+| MIDI-Clock empfangen / Transportverlust | `e71c264` · `MIDIClockReceiver` oben | [MIDIClockReceiverTests.swift](Tests/PlanariumMIDIContractTests/MIDIClockReceiverTests.swift) · `MIDIClockReceiverTests.testStartStopContinueLossAndRecoveryPreserveMusicalPosition` (synthetische Pakete/Zeit) | offen: externe Clockquelle im Owner-Aufbau |
 | AU-Hostkontext aus gemeinsamem Takt | `5fc52a6` · `HostMusicalClock` / `PlanariumHostClockDSP` oben | [HostClockOfflineTests.swift](Tests/PlanariumAudioTests/HostClockOfflineTests.swift) · `HostClockOfflineTests.testAUv2BridgeInstallsAllLegacyHostCallbacks` (native AUv2-Bridge offline; kein Audio-Gerät) | offen: UADx/andere Sync-Plug-ins; [Owner-Testliste](.agent_handoff/testliste-build-943.md) ist Prüfauftrag, keine Rückmeldung |
 | Program Change / Bank / Ebenenziele | `dfa34ae` · [PortAdapters.swift](Sources/PlanariumRuntime/PortAdapters.swift) / `OutputRouter` | [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testProgramChangePerformLockLayerTargetsAndProductionReleaseMatrix` (Fake-MIDI, synthetischer Eintritt) | offen: H90-/Fremdgerätewechsel beim Owner |
 | Profilaufnahme: Rohgeometrie ohne zweiten Eingang | `cc3802d` · [ProfileRecordingModel.swift](Sources/PlanariumApplication/ProfileRecordingModel.swift) | [ProfileRecordingTests.swift](Tests/PlanariumApplicationTests/ProfileRecordingTests.swift) · `ProfileRecordingTests.testTenSecondsCopiesEveryProfileThroughOneBindingWhileMainIsBlockedAndRoundTripsRawGeometry` (zehn simulierte Sekunden, Fake-Reader/Datei) | offen: aktuelle Owner-Dateien als unabhängige Referenz (QUALITÄT-3); Opt-in `PLANARIUM_RECORDING` in [EdgePointCoreTests.swift](Tests/PlanariumDomainTests/EdgePointCoreTests.swift) (`EdgePointCoreTests.testOptInOwnerRecordingMetrics`) ohne Datei übersprungen |
-| Raumkontur: Vorlauf / Abbruch / Sitzungslebensdauer | `7f4edc2`, `3f6db2a` · `SpatialInstrumentRuntimeModel` oben | [StartRoomTests.swift](Tests/SickPLSMonitorTests/StartRoomTests.swift) · `StartRoomTests.testCancellationMatrixPreservesPreviousContourAndStaleTicksCannotRestart`; [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testProductionContourSurvivesDisconnectReconnectAndDocumentReplacement` (synthetisch) | offen: aktuelle Aufnahme mit realer Raumreferenz; keine Gleichsetzung mit Geräte-Schutz-/Warnfeldern |
+| Raumkontur: Vorlauf / Abbruch / Sitzungslebensdauer | `7f4edc2`, `3f6db2a` · `SpatialInstrumentRuntimeModel` oben | [StartRoomTests.swift](Tests/PlanariumAppTests/StartRoomTests.swift) · `StartRoomTests.testCancellationMatrixPreservesPreviousContourAndStaleTicksCannotRestart`; [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testProductionContourSurvivesDisconnectReconnectAndDocumentReplacement` (synthetisch) | offen: aktuelle Aufnahme mit realer Raumreferenz; keine Gleichsetzung mit Geräte-Schutz-/Warnfeldern |
 | Perform-Sperre lässt nur erlaubte Änderungen durch | `8532727`, `dfa34ae` · `SpatialInstrumentRuntimeModel.authorize` | [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testProgramChangePerformLockLayerTargetsAndProductionReleaseMatrix` (direkte Produktionsaufrufe/Fakes) | offen: vollständige aktuelle Bedienmatrix; ältere Mockup-Freigabe ist kein Bedienbeleg |
-| Ansichtsbudget am synthetischen Profilweg | `18cf7c4` · Detektion oben / [CartesianScanFieldView.swift](Sources/SickPLSMonitor/CartesianScanFieldView.swift) | [AcceptanceAViewBudgetTests.swift](Tests/SickPLSMonitorTests/AcceptanceAViewBudgetTests.swift) · `AcceptanceAViewBudgetTests.testProfile25HzMeter30HzInvalidateOnlyCanvasAndMeter90And361` (Offline-Hosting, synthetische Profil-/Meter-Takte; lastabhängig, Nachlauf laut CLAUDE). [Serieller Messweg](scripts/perf-szenarien.sh), [Messvertrag](#reproduzierbare-leistungsmessung), Basistabelle und Prüfergebnisse im [QUALITÄT-D-Rücklauf](.agent_handoff/latest_claude.md#basistabelle-qualität-d) | offen: reale Eingabe-bis-Anzeige-/GPU-/Audioleistung; frühere CPU-Einzelwerte sind keine allgemeine Zusage |
+| Ansichtsbudget am synthetischen Profilweg | `18cf7c4` · Detektion oben / [CartesianScanFieldView.swift](Sources/Planarium/CartesianScanFieldView.swift) | [AcceptanceAViewBudgetTests.swift](Tests/PlanariumAppTests/AcceptanceAViewBudgetTests.swift) · `AcceptanceAViewBudgetTests.testProfile25HzMeter30HzInvalidateOnlyCanvasAndMeter90And361` (Offline-Hosting, synthetische Profil-/Meter-Takte; lastabhängig, Nachlauf laut CLAUDE). [Serieller Messweg](scripts/perf-szenarien.sh), [Messvertrag](#reproduzierbare-leistungsmessung), Basistabelle und Prüfergebnisse im [QUALITÄT-D-Rücklauf](.agent_handoff/latest_claude.md#basistabelle-qualität-d) | offen: reale Eingabe-bis-Anzeige-/GPU-/Audioleistung; frühere CPU-Einzelwerte sind keine allgemeine Zusage |
 | Port-Retire vor Schließen / Wiederanbindung | `3f6db2a` · `PerformanceRuntime.retire` / `MIDIPortOwner` | [ProductionCompositionTests.swift](Tests/PlanariumApplicationTests/ProductionCompositionTests.swift) · `ProductionCompositionTests.testMIDITargetChangeRetiresBeforeClosingAndAttachesOnlyAfterAck` (Fake-Transport) | offen: Portexklusivität über Prozesse (BÜHNE-FEST-E); dieser Test belegt nur die interne Quittungskante |
 
 ### Offene Audio-Nachweise aus dem SoundCraft-Review (24.10.2026)
@@ -191,27 +382,37 @@ Reviewstand `2917ad8`. Der Supervisor hat die benannten Reset-Aufrufstellen im a
 Code nachgelesen; es gab dazu keinen neuen Test-, Audio- oder Gerätelauf. Die
 [offene Reihenfolge](END_PRODUCT_ROADMAP.md#offene-reihenfolge) führt die nächsten Schritte.
 
-- **Fade-Reset / Renderpause zuerst untersuchen.** `AVAudioGraph.stop` beendet die gemeinsame
-  Engine nur, wenn kein Root-/Branch mehr läuft, ruft anschließend aber `fadeUnit.reset` auf.
-  `setMuted` wählt Reset anhand des lokalen `running`. `planarium_fade_reset` schreibt
-  nicht-atomare Renderfelder; das atomare Request/Reached-Protokoll belegt die Sicherheit
-  dieses Resets nicht. Ob derselbe Branch dabei noch gerendert wird, ist offen. Es liegt
-  kein nachgewiesenes Datenrennen vor; ein mögliches C-Datenrennen wäre jedoch nicht auf
-  hörbare Klicks begrenzt. Vor einer Änderung alle Root-/Branch-Verbindungen und Reset-Wege
-  inventarisieren und die Renderpause bzw. Übergabe belegen. Gegenprobe: zwei verbundene
-  Branches, einer läuft weiter, der andere stoppt oder ändert Mute; Reset und Render im
-  Offline-Harness gezielt überlappen lassen. Falls die Pause fehlt, Quieszenz oder ein
-  ausdrücklich entworfenes Renderkommando herstellen; Lebensdauer, Wiederanlauf und
-  Fade-Bestätigungstoken erhalten. Bestehende `FadeConcurrencyTests` prüfen Request/Reached
-  und ersetzen keine Reset-Gegenprobe.
-- **Diagnose danach entlang der ganzen Aufruferkette prüfen.** Kandidaten sind
-  Clock-Seqlock-Fallback, abgewiesene Note-Ring-Ereignisse und ungültige DSP-Ausgabe.
-  Vor neuen Zählern C-Rückgabewerte bis Runtime und Status verfolgen; ein fehlender
-  C-Zähler beweist keine fehlende Erfassung im Aufrufer. Vorhandene Q-Diagnose und Meter
-  erhalten und nicht doppeln. Neue Ereignisse nur als feste Codes/Skalare im Renderpfad
-  erfassen und außerhalb auslesen; dort keine Formatierung, Dateiausgabe oder neue
-  unbegrenzte Arbeit. Gegenproben erzwingen Fallback und Abweisung und prüfen begrenzte,
-  sichtbare Fehlerzustellung; ungültige DSP-Ausgabe gezielt injizieren.
+- **Fade-Reset nur in Renderruhe (geschlossen 23.11.2026).** Befund: Die Pause fehlte. Jeder
+  Strip hängt an der gemeinsamen Engine; `AudioHost.stop` stoppt die Kinder vor der Wurzel,
+  `start` setzt Mute der Kinder nach dem Start der Wurzel, Umbau/Schließen eines Strips läuft
+  neben spielenden Geschwistern. In all diesen Wegen schrieb `planarium_fade_reset` die
+  Renderfelder, während die Engine denselben Fade-Knoten zog (Offline-Beleg: Sprung 0,25 → 0,5
+  im ersten Sample, Quittung ohne Rendern). Vertrag jetzt: `AVAudioGraph.settleFade` setzt
+  zurück nur bei gestoppter Engine (`engine.stop` ist synchron) bzw. vor dem Anhängen eines
+  neuen Knotens; läuft die Engine, geht jede Änderung über das atomare Request mit 10-ms-Rampe,
+  die Quittung kommt aus dem Rendern. Wer die Engine stoppt, bringt danach die Fades **aller**
+  Strips dieser Engine auf ihr Ziel (Kinder stoppen vor der Wurzel; ein ungerendertes oder halbes
+  Mute darf beim Wiederanlauf keine 10 ms alten Pegel spielen, Codex P2). Nachweise
+  `FadeOfflineTests.testStoppingOneStripWhileASiblingRendersRampsInsteadOfResetting` und
+  `…testEngineStopSettlesUnrenderedSiblingFadesBeforeRestart`; Gegenproben mit altem Graph rot
+  (Sprung 0,25 → 0,5; Neustart 0,4995 statt 0,25). Belegt ist der unzulässige Zustandsübergang
+  seriell im Offline-Harness, kein parallel gemessener Datenwettlauf.
+- **Renderdiagnose (geschlossen 23.11.2026).** Kette verfolgt: Ring-Push-Abweisung ist schon
+  `.faulted` im Portzähler („failed“) und wird nicht gedoppelt. Lücken waren: verworfene
+  überfällige Ons (`planarium_note_ring_stale_ons`) ohne Produktleser, Clock-Lesefallback ohne
+  Zähler, NaN/Inf unerkannt (PeakHolder-`max` übergeht NaN, Taps hängen am Meter). Jetzt drei
+  relaxed-Skalare, je höchstens ein Update je Renderaufruf, nichts formatiert/geloggt:
+  Clock-Fallbacks im gemeinsamen Clock-Speicher (nur `begin_render`, einmal gezählt, nicht je
+  Strip), Fade zählt Renderaufrufe mit NaN/Inf **an der gemeinsamen Stripsumhüllung nach den Inserts, vor
+  Pan/Fader und jedem Send-Abgriff** (seit BUSSE; nur gezählt, Signal unverändert), Ring-Stand je AU. Endstände werden erst nach dem Abhängen archiviert
+  (Fade bei configure/close, AU bei Freigabe, Strip am Shutdown-Ende). `AudioHost.renderDiagnostics`
+  summiert monoton; Diagnosezeile plus Fensterdelta, anderer Host = „unavailable“. Nachweise
+  `HostClockOfflineTests.testHeldClockWriterCountsEachRenderFallbackOnceAcrossStrips`,
+  `FadeOfflineTests.testNonFiniteStripOutputCountsOneBlockPerRenderCall`,
+  `ChannelMixerHostTests.testRenderDiagnosticsSumStripsAndKeepRemovedOnesExactlyOnce`,
+  `P7DiagnosticsTests.testRenderCountersAppearAsTotalsAndWindowDeltaWithHostChange`; vier
+  Gegenproben rot. Offen: keine Prüfung nach Summierung/Mastergain, kein Schutz des Ausgangs
+  vor NaN (wäre Fehlerisolierung, eigener Owner-Entscheid).
 
 Die vorhandenen begrenzten Clock-Snapshot-Leseversuche, kohärenten Fallbacks, Note-Ringe
 und Generationswechsel bleiben die Grundlage. Ein Kernersatz durch SoundCraft ist nicht
@@ -227,8 +428,8 @@ werden weder addiert noch als reale Eingabe-bis-Anzeige-Latenz ausgegeben.
 
 | Szenario / Test | Beginn → Ende; Eingabe und Vorwärmung | Bestehendes Budget und Herkunft |
 | --- | --- | --- |
-| Häufige Bedienaktion · `SelectionTempoTests.testNativeLayerAndCellSelectionVisibleWithinFiftyMillisecondsWithoutDocumentPublication` | Uptime vor nativem MouseDown/Up → nach Inspector-/Host-Layout, 1-ms-Runloop und Display-Aufruf. Je ein Ebenen- und Zellklick für Harmony 29, Harmony 30 und die versionierte Keller-03-Fixture; 1500 × 1000, offscreen NSWindow; vorgewärmt durch Layout + 100-ms-Runloop + Layout, erster Wechsel je frisch aufgebautem Preset. Dispatch-/Hostinganteil zusätzlich im Originalprotokoll | Harmony 29, Harmony 30 und Keller 03 jeweils **< 50 ms**, AUSWAHL-TEMPO-Ziel vom 12.10.2026; [SelectionTempo-Assert](Tests/SickPLSMonitorTests/AcceptanceAViewBudgetTests.swift), in AUSWAHL-HARMONY auf beide Harmony-Presets erweitert. Lastabhängige Gegenprüfung nach CLAUDE.md; keine Grenzwertlockerung |
-| Stressfall · `AcceptanceAViewBudgetTests.testProfile25HzMeter30HzInvalidateOnlyCanvasAndMeter90And361` | Main-Thread-CPU vor → nach unverändertem 3-s-Fenster, geteilt durch dessen Walltime. 90/361 Strahlen (separat), synthetische Profile 25 Hz + Fake-Meter 30 Hz, Harmony 27, 1500 × 1000 in unsichtbarem, als sichtbar gemeldetem Fenster mit Fenster-Aktualisierungszyklus (seit LIVE-NATIV). Host durch Layout/Display + 200-ms-Runloop vorgewärmt; frischer Detektor, erste Profilprobe enthalten. Enthält Profilbau, Detektion, Mailbox-Lesen, Publizieren und Hostarbeit | **< 25 %** Main-Thread-CPU, in BUDGET-361 (15.10.2026, `18cf7c4`) ausdrücklich unverändert beibehaltener [Abnahme-Assert](Tests/SickPLSMonitorTests/AcceptanceAViewBudgetTests.swift); kein Prozess-/Gesamt-CPU-Wert |
+| Häufige Bedienaktion · `SelectionTempoTests.testNativeLayerAndCellSelectionVisibleWithinFiftyMillisecondsWithoutDocumentPublication` | Uptime vor nativem MouseDown/Up → nach Inspector-/Host-Layout, 1-ms-Runloop und Display-Aufruf. Je ein Ebenen- und Zellklick für Harmony 29, Harmony 30 und die versionierte Keller-03-Fixture; 1500 × 1000, offscreen NSWindow; vorgewärmt durch Layout + 100-ms-Runloop + Layout, erster Wechsel je frisch aufgebautem Preset. Dispatch-/Hostinganteil zusätzlich im Originalprotokoll | Harmony 29, Harmony 30 und Keller 03 jeweils **< 50 ms**, AUSWAHL-TEMPO-Ziel vom 12.10.2026; [SelectionTempo-Assert](Tests/PlanariumAppTests/AcceptanceAViewBudgetTests.swift), in AUSWAHL-HARMONY auf beide Harmony-Presets erweitert. Lastabhängige Gegenprüfung nach CLAUDE.md; keine Grenzwertlockerung |
+| Stressfall · `AcceptanceAViewBudgetTests.testProfile25HzMeter30HzInvalidateOnlyCanvasAndMeter90And361` | Main-Thread-CPU vor → nach unverändertem 3-s-Fenster, geteilt durch dessen Walltime. 90/361 Strahlen (separat), synthetische Profile 25 Hz + Fake-Meter 30 Hz, Harmony 27, 1500 × 1000 in unsichtbarem, als sichtbar gemeldetem Fenster mit Fenster-Aktualisierungszyklus (seit LIVE-NATIV). Host durch Layout/Display + 200-ms-Runloop vorgewärmt; frischer Detektor, erste Profilprobe enthalten. Enthält Profilbau, Detektion, Mailbox-Lesen, Publizieren und Hostarbeit | **< 25 %** Main-Thread-CPU, in BUDGET-361 (15.10.2026, `18cf7c4`) ausdrücklich unverändert beibehaltener [Abnahme-Assert](Tests/PlanariumAppTests/AcceptanceAViewBudgetTests.swift); kein Prozess-/Gesamt-CPU-Wert |
 | Abbruchweg und Profilreferenz · `ProductionLatencyTests` | Profil: Zeitstempel des echten Reader-Queue-Adapters im Fake-Transport → Fake-MIDI-Send, 10 000 alternierende Profile (361 Strahlen, 100/150 cm, 2 Zellen, CC, Detektion off). PANIC: monotone Uhr direkt vor `root.panic()` → erster Fake-Note-Off, 1000-mal nach gemessenem Austritt/Wiedereintritt (eine Zelle, Note 60). Frische Root/Verbindung, kein verworfener Warmup; erste Probe enthalten, danach gleicher Prozess | Unverändert aus `ProductionLatencyTests` (P5-/A9-Vertrag): Profil **p99 ≤ 20 ms, max < 40 ms**, PANIC **p99 ≤ 5 ms**. Die strengeren weiteren RuntimeLoad-A9-Asserts werden nicht auf diese Messgrenze übertragen |
 
 Feldbeschriftungen einschließlich Überdeckungsbesitz werden für jede sichtbare
@@ -369,7 +570,7 @@ Set-Reihenfolge überlappender Auswahlkanten kann sonst einzelne Mischpixel
 Wiederholung ab Projektwurzel, bei ruhiger Maschine und ohne andere Builds/Tests:
 
 ```sh
-SICK_TEST_ARTIFACT_DIR="$PWD/.agent_handoff/runs/perf-$(date +%Y%m%d-%H%M%S)" scripts/perf-szenarien.sh 5 debug
+PLANARIUM_TEST_ARTIFACT_DIR="$PWD/.agent_handoff/runs/perf-$(date +%Y%m%d-%H%M%S)" scripts/perf-szenarien.sh 5 debug
 ```
 
 Das Skript prüft einmal laufende Build-/Testprozesse und schützt eigene
@@ -381,7 +582,7 @@ bleiben in der Tabelle und führen zu einem Fehlerstatus. Fehlende/doppelte
 Szenarioprotokolle werden abgelehnt. Kein Retry wird stillschweigend entfernt.
 
 [Gemeinsamer Reporter](scripts/perf-report.py): `SICK-PERF`-JSON je Messreihe
-mit Rohwerten, Commit aus `SICK_PERF_COMMIT` (ohne Umgebung: „unbekannt“),
+mit Rohwerten, Commit aus `PLANARIUM_PERF_COMMIT` (ohne Umgebung: „unbekannt“),
 kompiliertem Debug/Release, Hardware-Modell, macOS, logischen CPU-Kernen und
 Lastmitteln 1/5/15 Minuten nach dem Messfenster. Das Skript setzt Commit und
 Laufnummer. Reporterfehler ändern keinen XCTest-Assert; das Skript erkennt
@@ -400,7 +601,7 @@ Zell-/Note-Off-Ergebnisse bleiben harte Assertions. **Lastabhängig:** Zeit,
 CPU-Anteil und rechtzeitig gelieferte Takte werden getrennt protokolliert;
 unveränderte Grenzwerte, Einzel-Nachlauf gemäß CLAUDE.md bei rotem Zeitbudget.
 `RuntimeLoadTests` und die Release-Opt-ins `PLANARIUM_DETECTION_LATENCY`,
-`SICK_VIEW_COST`/`SICK_DETECTION_COST` bleiben ergänzende Messungen mit anderer
+`PLANARIUM_VIEW_COST`/`PLANARIUM_DETECTION_COST` bleiben ergänzende Messungen mit anderer
 Grenze; dieses Skript schaltet sie nicht ein.
 
 **Nicht gemessen:** GPU/Compositor/physisches Display, reales Audio und AU-DSP,
@@ -501,7 +702,7 @@ nicht der Ressourcenschwerpunkt. Optimiert werden Wiederholung und Prosa:
 
 ## 1. Produktziel und feste Grenzen
 
-Die App wird ein spielbares, professionelles Laser-Theremin für macOS 12.
+Die App Planarium wird ein spielbares, professionelles räumliches Instrument für macOS 12, gespielt mit einem SICK-PLS-Laserscanner.
 Der SICK PLS101-316 liefert die Eingabe; dieselben ausgewerteten Steuerwerte
 speisen ein bewusst geladenes AU-Instrument und optional MIDI. Der Kanalzug
 verwendet ausschließlich Audio Units: `aumu` als Instrument und `aufx` als
@@ -820,7 +1021,7 @@ mit konservativer Zuordnung über die Strahlspanne.
   Andere Zugangsdaten bleiben von dieser Ausnahme unberührt.
 
 - **Der Messpfad ist RX-only, der Produktablauf nicht künstlich TX-frei.**
-  `SickPLSMacTransport` bleibt strukturell ohne Schreibmethode. Der
+  `PlanariumScannerMacTransport` bleibt strukturell ohne Schreibmethode. Der
   Verbindungskoordinator darf über die getrennte, typisierte TX-Grenze die
   Befehle ausführen, die für Identität, Einstellungsmodus, 38.400 Baud und MMK
   fachlich nötig sind.
@@ -947,6 +1148,26 @@ bereites AU werden als „Plug-in-Ausgang nicht bereit“ gezählt. Sobald das
 Instrument vorbereitet ist, bindet der bestehende Ressourcen-/Snapshotweg
 nach. Für die Annahme von Messungen ist kein manueller AU-Ladevorgang nötig;
 zum Spielen bleibt ein bereites AU erforderlich.
+
+**Busse (BUSSE, Owner 23.11.2026 „wie bei Logic“, Format 18).** Ein Spielstrip hat bis zu 8 Sends
+(Bus 1–16, −120…+6 dB mit −120 als −∞, pre/post, aus), höchstens einer je Bus; das Dokument hat bis
+zu 16 Aux-Strips, einer je Bus, ohne Instrument, Noten und eigene Sends (Graph gerichtet, schleifenfrei).
+Signal: Inserts → gemeinsame Striphülle (Mute/Stopp/Umbau, 10 ms, Renderquittung) → Pre-Abgriffe |
+Pan → Fader → Post-Abgriffe | Dry-Gate → Master. Jeder Send: zwei Gainstufen (voller gespeicherter
+Bereich) und eigenes 10-ms-Gate; −∞ schließt das Gate. Der Root besitzt je Bus einen Summiermixer;
+dessen Ausgang gehört dem Aux-Zweig, der ihn zuletzt verbunden hat. Mute/Solo leitet `MixerRouting`
+ab (statt der früheren Any-Solo-Regel): Solo eines Strips hält Dry, Sends und erreichte Returns; Solo
+eines Aux hält dessen Speiser upstream mit geschlossenem Dry; Vereinigung, Mute vor Solo.
+Sendstruktur (Bus, Abgriff, Slot) wechselt nur hinter gerenderter Stille; ohne Quittung bleibt die
+alte Struktur (verschobene Sends schließen ihr Gate) und der Wechsel wartet sichtbar. Ein Send ohne
+baubaren Pfad bleibt draußen und erscheint als Fehler. Ein schließender Strip öffnet bis zum Abhängen
+nie wieder; ein Aux entfernt seine Inserts erst nach eigener gerenderter Stille oder echtem
+Engine-Stopp, den der Root-Stopp herstellt. Panic bleibt Notenfreigabe; Hall-/Delayfahnen im Aux
+klingen aus wie Insertfahnen. Erste Busanlage legt den Aux im selben Undo-Schritt an; Aux löschen
+nimmt seine Sends mit; Pegel und An/Aus sind Mischpultbewegungen (auch in Perform), Bus/Abgriff
+Bearbeitung. Kanalpresets bleiben Klang (Version 1, Routing des Ziels bleibt); Vorlagen behalten die
+laufenden Aux. Alte `sendA/B`-Werte bleiben verlustfrei inaktiv. Nachweise `BusOfflineTests`,
+`BusHostTests`, `MixerRoutingTests`, `PresetV18BusTests`, `BusAuthoringTests`. Offen: real gehört.
 
 Ein AU-Send gilt bei stehender Engine als `.unbound`, für Noten und
 Parameter. Die native Konfigurationsmeldung sperrt die alte Bindung schon
@@ -1173,6 +1394,11 @@ und keine laufzeitwirksame `Zone`.
   versehentlich Zellen verändern.
 - [Stand FLÄCHENEDITOR-UI-1: die Flächenoberfläche ist umgesetzt; das Zellraster ist dort nur
   ein optionales Messraster, Zellmalen liegt im Expertenmodus „Cell editor (advanced)“.]
+- Owner 18.11.2026: Der Moduswechsel ist ein Schiebeschalter „Cells ◯ Surfaces“ (beide Namen sichtbar,
+  oranger Kreis auf dem aktiven Modus), kein Einzelknopf. Die voreingestellte Spielfläche reicht 0–500 cm über den ganzen Fächer (vorher
+  0–200 cm); sie bleibt einstellbar bis zur Verarbeitungsgrenze 1000 cm, das Messraster reicht so weit
+  wie die Spielfläche. Gespeicherte Dokumente mit der alten Voreinstellung tragen keine eigene
+  Spielfläche und öffnen mit 5 m; ihre Flächen lagen alle innerhalb von 2 m und rastern unverändert.
 - Rasterweite, Zoom und Pan bleiben unabhängig. Eine Änderung der Rasterweite
   transformiert vorhandene Flächen nicht still, sondern verlangt eine
   sichtbare Übernahme- oder Neuanlageentscheidung.
@@ -1384,7 +1610,7 @@ vollständige Tests und strengen Build bestätigt.
 - **Nicht enthalten:** neue Heuristik, Meter, Port/TX, Audio oder Feldsystem.
 - **Umgesetzt:** `LearnDraftCardView` (nichtmodal, im Messfeldstrang),
   `LearnCandidatePreviewView` teilt sich mit `ZoneOverlayView` die neue,
-  gemeinsame `ZoneSectorGeometryFactory` (`SickPLSMonitorKit`) — keine zweite
+  gemeinsame `ZoneSectorGeometryFactory` (`PlanariumKit`) — keine zweite
   Formel, numerisch belegt (`ZoneSectorGeometryTests`). Fokus ausschließlich
   über `resolveLearnDraftFocus(_:within:)`; „tatsächlich wirksam" entscheidet
   `ScanFieldViewState` (Bool-Rückgabe je Werkzeug), nicht eine zweite
@@ -1432,7 +1658,7 @@ vollständige Tests und strengen Build bestätigt.
   Port vorgesehen.
 - **Nicht enthalten:** Executor, SwiftUI und echter Portlauf.
 - **Umgesetzt und zur Supervisor-Prüfung vorgelegt** (`Sources/
-  SickPLSCommissioningControl/ConnectionPolicy.swift`, kein neues Target).
+  PlanariumScannerCommissioningControl/ConnectionPolicy.swift`, kein neues Target).
   `ConnectionPolicyModel` (Wertreducer, kein `atMillis`-Parameter, da keine
   einzige Frist selbst berechnet wird) mit `ConnectionPolicyPhase` (neun
   Fälle, zwei davon — `openingPort`/`closingPort` — mit fachlich
@@ -1463,7 +1689,7 @@ vollständige Tests und strengen Build bestätigt.
   `IdentityProbeOutcome`-Fälle; 3 `ConnectionPolicyBoundaryTests` — kein
   Port/Dateideskriptor/Schreiben/Timer/SwiftUI, kein `default` in der
   Datei, nur die beiden erlaubten Importe). Testaufschlüsselung
-  `SickPLSCommissioningControl`: 94 → **136 (+42)**; Gesamtprojekt: 1759 →
+  `PlanariumScannerCommissioningControl`: 94 → **136 (+42)**; Gesamtprojekt: 1759 →
   **1801**, 0 Fehler. Sauberer `rm -rf .build && swift build` bestätigt
   weiterhin `LC_BUILD_VERSION minos 12.0`; isolierter strenger
   Concurrency-Build (`-strict-concurrency=complete`, eigener
@@ -1485,7 +1711,7 @@ vollständige Tests und strengen Build bestätigt.
   umgingen die Redaktionsgrenze. Review: `.agent_handoff/review-sick-0330r.md`;
   Korrekturauftrag: `.agent_handoff/task-sick-0330r-k1.md`.
 - **SICK-0330r-K1 umgesetzt und zur Supervisor-Prüfung vorgelegt** (nur
-  `Sources/SickPLSCommissioningControl/ConnectionPolicy.swift` geändert,
+  `Sources/PlanariumScannerCommissioningControl/ConnectionPolicy.swift` geändert,
   kein neues Target, kein Executor, kein echter Port). **H1 — Abbruch
   bleibt bis zur wirklichen Freigabe dominant:** `operatorAborted` in
   `closingPort(.commissioningContinuation(...))` verwirft die vorgemerkte
@@ -1526,7 +1752,7 @@ vollständige Tests und strengen Build bestätigt.
   `ConnectionPolicyTransitionTableTests`, 1 `ConnectionPolicyBoundaryTests`
   — Quelltextgrenze gegen die drei früheren `String`-Signaturen sowie rohe
   Byte-/Fehlercode-/Payload-Typen an ihrer Stelle). Testaufschlüsselung
-  `SickPLSCommissioningControl`: 136 → **148 (+12)**; Gesamtprojekt: 1801 →
+  `PlanariumScannerCommissioningControl`: 136 → **148 (+12)**; Gesamtprojekt: 1801 →
   **1813**, 0 Fehler. Sauberer `rm -rf .build && swift build` bestätigt
   weiterhin `LC_BUILD_VERSION minos 12.0`; isolierter strenger
   Concurrency-Build (`-strict-concurrency=complete`, eigener Scratch-Path)
@@ -1550,7 +1776,7 @@ vollständige Tests und strengen Build bestätigt.
   `.agent_handoff/review-sick-0330r-k1.md`; Korrekturauftrag:
   `.agent_handoff/task-sick-0330r-k2.md`. SICK-0330a-0 bleibt gesperrt.
 - **SICK-0330r-K2 umgesetzt und zur Supervisor-Prüfung vorgelegt** (nur
-  `Sources/SickPLSCommissioningControl/ConnectionPolicy.swift` und seine
+  `Sources/PlanariumScannerCommissioningControl/ConnectionPolicy.swift` und seine
   drei Testdateien geändert; kein neues Target, kein Executor, kein echter
   Port). Fast Path, B0-/B1-Wahrheit sowie H1–H3 unverändert. **K2-1 — der
   Portschlussgrund wird gebunden statt verworfen:** `applyWhileClosingPort`s
@@ -1579,7 +1805,7 @@ vollständige Tests und strengen Build bestätigt.
   Argument) — beide Korrekturen sind damit strukturell erzwungen, nicht nur
   per Konvention; danach byteidentisch wiederhergestellt (`diff` bestätigt).
   8 neue Tests (7 `ConnectionPolicyTests`, 1 `ConnectionPolicyBoundaryTests`).
-  Testaufschlüsselung `SickPLSCommissioningControl`: 148 → **156 (+8)**;
+  Testaufschlüsselung `PlanariumScannerCommissioningControl`: 148 → **156 (+8)**;
   Gesamtprojekt: 1813 → **1821**, 0 Fehler. Sauberer `rm -rf .build && swift build`
   bestätigt weiterhin `LC_BUILD_VERSION minos 12.0`; isolierter strenger
   Concurrency-Build (`-strict-concurrency=complete`, eigener Scratch-Path)
@@ -1597,7 +1823,7 @@ vollständige Tests und strengen Build bestätigt.
   `.agent_handoff/review-sick-0330r-k2.md`. **SICK-0330a-0 ist freigegeben**;
   Auftrag: `.agent_handoff/task-sick-0330a-0.md`.
 - **SICK-0330a-0 umgesetzt und zur Supervisor-Prüfung vorgelegt** (nur
-  `Sources/SickPLSCommissioning/CommissioningState.swift`/`CommissioningRecipe.swift`
+  `Sources/PlanariumScannerCommissioning/CommissioningState.swift`/`CommissioningRecipe.swift`
   und ihre Tests laut Auftrag, dazu drei betroffene Downstream-Sources und
   zwei Downstream-Tests außerhalb des nominalen Zuschnitts, offen gelegt,
   notwendig für ein kompilierbares Gesamtprojekt). Neues, feldloses
@@ -1617,7 +1843,7 @@ vollständige Tests und strengen Build bestätigt.
   während `awaitingMeasurementStream`) als Vorbedingung für SICK-0330a-1
   dokumentiert. Gegenprobe (ACK als verfrühter Erfolg) bricht 14
   Einzelaussagen, byteidentisch restauriert. 14 neue Nettotests,
-  Testaufschlüsselung `SickPLSCommissioning`: 156 → **169 (+13)**;
+  Testaufschlüsselung `PlanariumScannerCommissioning`: 156 → **169 (+13)**;
   Gesamtprojekt: 1821 → **1834**, 0 Fehler. Sauberer `rm -rf .build && swift build`
   bestätigt `LC_BUILD_VERSION minos 12.0`; isolierter strenger
   Concurrency-Build bleibt grün (Exit 0), keine neue Warnung. Kein Executor,
@@ -1634,7 +1860,7 @@ vollständige Tests und strengen Build bestätigt.
   `.agent_handoff/review-sick-0330a-0.md`; Korrekturauftrag:
   `.agent_handoff/task-sick-0330a-0-k1.md`. SICK-0330a-1 bleibt gesperrt.
 - **SICK-0330a-0-K1 umgesetzt und zur Supervisor-Prüfung vorgelegt** (nur
-  `Sources/SickPLSCommissioning/CommissioningState.swift`/`CommissioningAudit.swift`
+  `Sources/PlanariumScannerCommissioning/CommissioningState.swift`/`CommissioningAudit.swift`
   und ihre Tests laut Auftrag, keine Downstream-Anpassung nötig). **K1-1:**
   Neues, feldloses `CommissioningImmediateResponse` (ACK/abgelehnt/unlesbar)
   auf `CommissioningAuditEntry.immediateResponse`, `nil` bildet „keine
@@ -1647,7 +1873,7 @@ vollständige Tests und strengen Build bestätigt.
   wirkungslos; am exakten Grenzwert gilt die Frist als abgelaufen. Zwei
   Gegenproben (Zeitvergleich entfernt bricht 12 Einzelaussagen,
   Antwortaufzeichnung entfernt bricht 4), byteidentisch restauriert. 7 neue
-  Tests, Testaufschlüsselung `SickPLSCommissioning`: 169 → **176 (+7)**;
+  Tests, Testaufschlüsselung `PlanariumScannerCommissioning`: 169 → **176 (+7)**;
   Gesamtprojekt: 1834 → **1841**, 0 Fehler. Sauberer `rm -rf .build && swift build`
   bestätigt `LC_BUILD_VERSION minos 12.0`; isolierter strenger
   Concurrency-Build bleibt grün (Exit 0), keine neue Warnung. Die
@@ -1754,7 +1980,7 @@ Diese drei Slices bleiben klein und getrennt:
    Review: `.agent_handoff/review-sick-0330a-1-k3.md`.
 3. **Orchestrator** *(K1 aktiv)*: der
    testbare, synchrone, vollständig injizierbare `StandardConnectionRun`
-   (`SickPLSCommissioningControl`) komponiert `ConnectionPolicyModel`
+   (`PlanariumScannerCommissioningControl`) komponiert `ConnectionPolicyModel`
    (SICK-0330r/K1/K2) und `CommissioningModel`/`CommissioningExecutor`
    (SICK-0330a-0/K1, SICK-0330a-1/K1/K2/K3) ohne zweites Telegramm-/
    Login-Wissen: passiv beobachten (feste 1,5-s-Frist) → bei Bedarf eine
@@ -2100,7 +2326,7 @@ B0-Statusbits änderten sich bei gleicher Distanz nach einer Feldänderung.
 Feldidentität, Bitsemantik und direktes Lesekommando sind noch offen.
 
 **Offline-Vertrag BÜNDEL-1010:** `ScannerFieldContour` in
-`PLSDeviceValues` hält 90/180/360 Segmente mit N+1 Zentimeterradien und
+`PlanariumScannerValues` hält 90/180/360 Segmente mit N+1 Zentimeterradien und
 getrennten oberen drei Statusbits. `ScannerFieldContourCodec` liegt neben
 `CommissioningTelegram` und unterstützt ausschließlich die belegten
 `0x43/0x5A`- und `0x43/0xFE`-Payloads; 180 ist kein freigegebenes
@@ -2620,7 +2846,7 @@ Owner-Lauf mit `sample` zu bestätigen.
 `scripts/make-app-bundle.sh release --universal` baut beide Architekturen mit
 macOS-12-Triple in getrennten Scratch-Verzeichnissen, vereinigt erst danach
 mit `lipo` und signiert das fertige Bundle. Der Standardaufruf bleibt nativ.
-Mit `SICK_TEST_ARTIFACT_DIR` liegen Bundle und Universal-Scratch ausschließlich
+Mit `PLANARIUM_TEST_ARTIFACT_DIR` liegen Bundle und Universal-Scratch ausschließlich
 im Artefaktordner; dieser Weg registriert das Bundle nicht bei LaunchServices.
 
 
@@ -2855,10 +3081,13 @@ Dokument-/Mischpult-Edits, Beschreibung und das Schließen eines Plugin-Fensters
 markieren Recovery ohne Zustandsabfrage. Zehn Sekunden nach dem letzten Ereignis
 wird genau ein Snapshot aufgenommen; unter Performance-Sperre bleibt die Marke
 bis zum Entsperren offen. Ohne Änderung gibt es keine Abfrage. Abseits
-Main wird im V6-Presetformat atomar nach Application Support/SickPLSMonitor/Recovery
+Main wird im V6-Presetformat atomar nach Application Support/Planarium/Recovery
 geschrieben. Nur eine neuere Recovery als die letzte Speicherung/Ladebaseline
 hat beim Start Vorrang (Anzeige „Recovered – not saved“). Eine app-weite
 Dateigeneration im V6-Namen entwertet ältere, noch eingereihte Snapshots sofort
 bei Save/Load; ein Absturz zwischen spätem Schreiben und Löschung stellt somit
 nicht den älteren Stand wieder her. Sie überschreibt
-kein Preset; erfolgreiches Speichern oder regulärer Ladewechsel entfernt sie.
+kein Preset; erfolgreiches Speichern oder regulärer Ladewechsel entfernt sie,
+ebenso „Don't Save“ beim Beenden (21.11.2026: sonst kehrte derselbe ungesicherte
+Stand bei jedem Start zurück und jedes Beenden fragte erneut). Recovery bleibt
+für Absturz und erzwungenes Beenden.

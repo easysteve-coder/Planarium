@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 public struct SpatialDocumentImport: Equatable, Sendable {
     public let document: SpatialDocument?

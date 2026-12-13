@@ -1,5 +1,5 @@
-import SickPLSCommissioning
-import SickPLSMacTransport
+import PlanariumScannerCommissioning
+import PlanariumScannerMacTransport
 
 /// Das Ergebnis eines **Monitor**-Verbindungsversuchs über den
 /// Koordinator (SICK-030a1).

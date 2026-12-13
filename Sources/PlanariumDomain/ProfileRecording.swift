@@ -1,5 +1,5 @@
 import Foundation
-import SickPLSCore
+import PlanariumScannerCore
 
 /// Portable raw-profile evidence, independent of telegrams, ports and UI.
 public struct ProfileRecording: Codable, Sendable {

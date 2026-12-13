@@ -35,6 +35,8 @@ public struct PlayingSourceID: Hashable, Codable, Sendable, CustomStringConverti
     public init(_ rawValue: String) { self.rawValue = rawValue }
     public static let scanner = PlayingSourceID("scanner")
     public static func controller(_ slot: Int) -> PlayingSourceID { .init("controller.\(slot)") }
+    /// The audition keyboard (R4): while it plays a strip, that strip is its own.
+    public static let audition = PlayingSourceID("audition")
     public var description: String { rawValue }
 }
 
@@ -56,7 +58,7 @@ public struct OutputConflict: Hashable, Sendable {
 
 public enum OutputOwnership {
     /// The class a routing target sends in, or nil for targets that never reach
-    /// a sound output (scene switches, layer release, named booleans).
+    /// a sound output (scene switches, layer release, named booleans, chord variations).
     public static func outputClass(of target: SpatialRoutingTarget) -> OutputClass? {
         switch target {
         case .midiNote, .audioUnitNote, .midiProgramChange, .audioUnitProgramChange,
@@ -67,7 +69,7 @@ public enum OutputOwnership {
         case .midiPitchBend, .audioUnitPitchBend, .midiChannelPressure, .audioUnitChannelPressure,
              .audioUnitParameter, .midiEffectParameter:
             return .controls
-        case .sceneSwitch, .releaseLayer, .boolean:
+        case .sceneSwitch, .releaseLayer, .boolean, .chordVariation, .tempoTap, .controllerHaptic:
             return nil
         }
     }

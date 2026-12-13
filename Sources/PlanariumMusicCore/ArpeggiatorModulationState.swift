@@ -35,6 +35,11 @@ public struct ArpeggiatorModulationState: Equatable, Sendable {
         entries.removeAll { targets[$0.routingID] != $0.target }
     }
     public func applying(to editor: ArpeggiatorEffect, stripID: UUID, slotID: UUID) -> ArpeggiatorEffect {
+        Self.applying(values, to: editor, stripID: stripID, slotID: slotID)
+    }
+    /// Live values over the editor setting of one arpeggiator slot.
+    public static func applying(_ values: [SpatialRoutingTarget: Double], to editor: ArpeggiatorEffect,
+                                stripID: UUID, slotID: UUID) -> ArpeggiatorEffect {
         var result = editor
         for (target, value) in values {
             guard case .midiEffectParameter(let strip, let slot, let parameter) = target,

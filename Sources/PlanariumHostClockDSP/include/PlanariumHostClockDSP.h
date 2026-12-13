@@ -15,6 +15,12 @@ void planarium_host_clock_publish(PlanariumHostClockStorage * _Nonnull clock, Pl
 int planarium_host_clock_lock_free(PlanariumHostClockStorage * _Nonnull clock);
 // Engine stopped: start a new sample-time epoch shared by every AU/branch.
 void planarium_host_clock_reset_render_epoch(PlanariumHostClockStorage * _Nonnull clock);
+// Cumulative render reads (every AU and branch on this storage) that found no
+// coherent snapshot within three tries and kept the AU's previous one.
+// Diagnostics only; relaxed, never reset. Not a count of lost audio blocks.
+uint64_t planarium_host_clock_fallbacks(PlanariumHostClockStorage * _Nonnull clock);
+// Tests only: hold the single writer open mid-publish (odd sequence).
+void planarium_host_clock_test_hold_write(PlanariumHostClockStorage * _Nonnull clock, int open);
 
 NS_ASSUME_NONNULL_BEGIN
 // Instance and graph own this binding. The native node owner must outlive

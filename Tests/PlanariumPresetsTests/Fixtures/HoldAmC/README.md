@@ -6,7 +6,7 @@ unverändert. Das vollständige Owner-Preset liegt daneben; die große
 Originalaufnahme bleibt außerhalb der versionierten Fixtures.
 
 Der normale Test nutzt diese vier Frames. Mit
-`SICK_OWNER_AM_C_FULL_REPLAY=1` nutzt er die vollständige Aufnahme unter
+`PLANARIUM_OWNER_AM_C_FULL_REPLAY=1` nutzt er die vollständige Aufnahme unter
 `.agent_handoff/runs/hold-am-c/aufnahme-am-c.json` und schreibt eine Tabelle
 über alle Frames nach `replay-after.tsv` in demselben Belegordner.
 

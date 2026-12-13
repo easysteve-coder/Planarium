@@ -1,5 +1,5 @@
 import XCTest
-import SickPLSCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class EdgePointCoreTests: XCTestCase {
@@ -216,7 +216,7 @@ final class EdgePointCoreTests: XCTestCase {
         let data = try JSONEncoder().encode(recording)
         let decoded = try JSONDecoder().decode(ProfileRecording.self, from: data)
         XCTAssertEqual(try decoded.scans[7].frame().measurements, try scans[7].frame().measurements)
-        if let path = ProcessInfo.processInfo.environment["SICK_TEST_ARTIFACT_DIR"] {
+        if let path = ProcessInfo.processInfo.environment["PLANARIUM_TEST_ARTIFACT_DIR"] {
             let directory = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: directory.appendingPathComponent("synthetic-hand-recording.json"))

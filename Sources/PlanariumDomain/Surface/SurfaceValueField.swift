@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// What a surface's CC or scale assignment does over the surface, asked of the same value plan the
 /// runtime uses (`CompiledValuePlan` over the surface's own cells, with the axis in the world
@@ -47,7 +47,7 @@ public struct SurfaceValueField: Sendable {
         plan = CompiledValuePlan(program: routing.program, cells: surface.cells)
         arrowDegrees = SurfaceAxis.arrowDegrees(of: routing.program)
         switch routing.program {
-        case let .continuous(minimum, maximum, _, curve):
+        case let .continuous(minimum, maximum, _, curve, _):
             if SurfaceAxis.risesAgainstDirection(routing.program) {
                 legend = .continuous(controller: routing.target.controllerNumber, startValue: maximum, endValue: minimum, curve: curve.mirrored)
             } else {

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// What happens to cells of a shape that lie outside the play area. The default never cuts silently.
 public enum SurfaceOutsidePolicy: String, Codable, Equatable, Sendable {

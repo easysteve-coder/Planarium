@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "name": "Controllers",
+  "summary": "A scanner pad with two scenes, a DualSense that plays a scale around the right stick and a filter on R2, and a foot controller with a bass key, a volume pedal and a scene step.",
+  "channels": [
+    { "id": "pad",  "instrument": "surge.init", "levelDb": -12 },
+    { "id": "lead", "instrument": "surge.init", "levelDb": -9 },
+    { "id": "bass", "instrument": "surge.init", "levelDb": -9 }
+  ],
+  "playArea": { "type": "rectangle", "xMinCm": -100, "xMaxCm": 100, "yMinCm": 30, "yMaxCm": 200 },
+  "regions": [
+    { "id": "chord", "shape": { "type": "rectangle", "widthCm": 80, "heightCm": 60 }, "transform": { "xCm": 0, "yCm": 100 },
+      "notes": ["C4", "E4", "G4"], "channel": "pad", "color": "#4CAF50", "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "minor", "shape": { "type": "rectangle", "widthCm": 80, "heightCm": 60 }, "transform": { "xCm": 0, "yCm": 100 },
+      "notes": ["A3", "C4", "E4"], "channel": "pad", "color": "#2196F3", "play": { "kind": "notes", "transition": "hold" } }
+  ],
+  "scenes": [
+    { "id": "major", "name": "Major", "regions": ["chord"] },
+    { "id": "minor", "name": "Minor", "regions": ["minor"] }
+  ],
+  "startScene": "major",
+  "pad": { "assignments": [
+    { "id": "run", "label": "Scale around", "element": "rightStick", "channel": "lead", "color": "#FF9800",
+      "play": { "kind": "scale", "scale": "majorPentatonic", "from": "C4", "to": "C6", "startDegrees": 90 } },
+    { "id": "filter", "label": "Filter", "element": "r2", "channel": "lead", "color": "#9C27B0",
+      "play": { "kind": "control", "target": { "cc": 74 }, "from": 0.2, "to": 0.9 } },
+    { "id": "pad-filter", "label": "Pad filter", "element": "leftStick", "channel": "pad", "color": "#9C27B0",
+      "play": { "kind": "control", "target": { "cc": 74 }, "from": 0.1, "to": 0.8, "axisDegrees": 90 } },
+    { "id": "next", "label": "Next scene", "element": "triangle", "color": "#F44336", "play": { "kind": "scene", "action": "next" } }
+  ] },
+  "midiSources": [
+    { "id": "foot", "name": "Foot controller", "assignments": [
+      { "id": "root", "label": "Bass C", "address": { "channel": 1, "note": 36 }, "note": "C2", "channel": "bass", "color": "#795548" },
+      { "id": "volume", "label": "Volume pedal", "address": { "channel": 1, "cc": 7 }, "channel": "bass", "color": "#607D8B",
+        "play": { "kind": "control", "target": { "cc": 7 } } },
+      { "id": "back", "label": "Previous scene", "address": { "channel": 1, "program": 1 }, "color": "#F44336",
+        "play": { "kind": "scene", "action": "previous" } }
+    ] }
+  ]
+}

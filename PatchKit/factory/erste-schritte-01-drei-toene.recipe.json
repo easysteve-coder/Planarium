@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "name": "Erste Schritte 01 Drei Töne",
+  "summary": "Drei große Felder vor dir: links C, Mitte E, rechts G. Hand hinein – Ton; Hand heraus – Ruhe.",
+  "velocity": 90,
+  "channels": [ { "id": "piano", "name": "Piano", "instrument": "apple.dls.piano", "effects": ["apple.reverb"], "levelDb": -6 } ],
+  "playArea": { "type": "rectangle", "xMinCm": -90, "xMaxCm": 90, "yMinCm": 40, "yMaxCm": 160 },
+  "regions": [
+    { "id": "c", "label": "C", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 80 }, "transform": { "xCm": -60, "yCm": 100 }, "note": "C4", "channel": "piano", "color": "#4CAF50" },
+    { "id": "e", "label": "E", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 80 }, "transform": { "xCm": 0, "yCm": 100 }, "note": "E4", "channel": "piano", "color": "#2196F3" },
+    { "id": "g", "label": "G", "shape": { "type": "rectangle", "widthCm": 50, "heightCm": 80 }, "transform": { "xCm": 60, "yCm": 100 }, "note": "G4", "channel": "piano", "color": "#FF9800" }
+  ]
+}

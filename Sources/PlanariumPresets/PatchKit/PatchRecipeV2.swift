@@ -60,7 +60,7 @@ public struct PatchRecipeV2: Equatable, Sendable {
         }
     }
 
-    private struct PlayAreaWire: Decodable {
+    struct PlayAreaWire: Decodable {
         let value: PatchPlayArea
         init(from decoder: Decoder) throws {
             let kind = try decoder.container(keyedBy: PatchKey.self).field(String.self, "type")
@@ -79,7 +79,7 @@ public struct PatchRecipeV2: Equatable, Sendable {
         }
     }
 
-    private struct PointWire: Decodable {
+    struct PointWire: Decodable {
         let value: PatchPoint
         init(from decoder: Decoder) throws {
             var list = try decoder.unkeyedContainer()
@@ -90,7 +90,7 @@ public struct PatchRecipeV2: Equatable, Sendable {
         }
     }
 
-    private struct ShapeWire: Decodable {
+    struct ShapeWire: Decodable {
         let value: PatchShape
         init(from decoder: Decoder) throws {
             let kind = try decoder.container(keyedBy: PatchKey.self).field(String.self, "type")
@@ -114,7 +114,7 @@ public struct PatchRecipeV2: Equatable, Sendable {
         }
     }
 
-    private struct TransformWire: Decodable {
+    struct TransformWire: Decodable {
         let value: PatchTransform
         init(from decoder: Decoder) throws {
             let values = try PatchJSON.strictContainer(decoder, allowed: ["xCm", "yCm", "rotationDegrees", "mirrorX"])
@@ -202,12 +202,16 @@ public struct PatchRecipeV2: Equatable, Sendable {
 public enum PatchKitRecipe: Equatable, Sendable {
     case v1(PatchRecipe)
     case v2(PatchRecipeV2)
+    case v3(PatchRecipeV3)
 
     /// Reads `version` first, then decodes with the matching strict reader (versions are never mixed).
     public static func decode(_ data: Data) throws -> PatchKitRecipe {
         struct Peek: Decodable { let version: Int? }
         if let peek = try? JSONDecoder().decode(Peek.self, from: data), peek.version == PatchKitLimits.recipeVersionTwo {
             return .v2(try PatchRecipeV2.decode(data))
+        }
+        if let peek = try? JSONDecoder().decode(Peek.self, from: data), peek.version == PatchRecipeV3.version {
+            return .v3(try PatchRecipeV3.decode(data))
         }
         return .v1(try PatchRecipe.decode(data))
     }

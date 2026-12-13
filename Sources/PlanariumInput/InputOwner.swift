@@ -2,9 +2,9 @@ import Combine
 import Foundation
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSCommissioning
-import SickPLSCore
-import SickPLSMacTransport
+import PlanariumScannerCommissioning
+import PlanariumScannerCore
+import PlanariumScannerMacTransport
 
 /// Sole source/lease owner. All control and ownership state belongs to Main;
 /// the reader touches only its descriptor and a locked delivery capability.
@@ -109,7 +109,7 @@ import SickPLSMacTransport
     /// **Diese Methode öffnet nichts, sendet nichts und wartet auf
     /// nichts.** Sie vergibt ausschließlich den Besitz; der eigentliche
     /// Ablauf entsteht in SICK-031 auf dem Modell aus
-    /// `SickPLSCommissioning`.
+    /// `PlanariumScannerCommissioning`.
     ///
     /// Hält der Monitor den Port, wird **höchstens dessen kontrolliertes
     /// Trennen veranlasst** — nie ein Deskriptor weggerissen. Der Besitz
@@ -170,7 +170,7 @@ import SickPLSMacTransport
     ///
     /// Der Bericht stammt aus `CommissioningExecutor`; dieser Koordinator
     /// führt selbst **keinen** Lauf aus — er besitzt keinen Transport,
-    /// keinen Executor und keine Uhr, und `SickPLSActiveControl` ist für
+    /// keinen Executor und keine Uhr, und `PlanariumScannerActiveControl` ist für
     /// dieses Ziel ausdrücklich verboten (`PerformanceSessionBoundaryTests`).
     ///
     /// **Die Rate kommt ausschließlich aus dem Bericht.** Sie ist dort

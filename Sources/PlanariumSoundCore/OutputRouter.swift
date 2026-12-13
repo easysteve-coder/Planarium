@@ -57,6 +57,9 @@ public struct OutputPort: Sendable {
     private var sentPC: UInt64 = 0
     private var sustain: Set<UInt8> = []
     private var bend: Set<UInt8> = []
+    /// Channels whose mod wheel (CC1) or channel pressure was last sent away from 0.
+    private var modulation: Set<UInt8> = []
+    private var pressure: Set<UInt8> = []
     private var result: PortSendResult = .unbound
     private var pendingResetChannels: [UInt8]
     private var pendingResetPhase = 0
@@ -137,6 +140,12 @@ public struct OutputPort: Sendable {
             }
             if status & 0xF0 == 0xE0 && bytes.count == 3 {
                 if bytes[1] == 0 && bytes[2] == 64 { bend.remove(channel) } else { bend.insert(channel) }
+            }
+            if status & 0xF0 == 0xB0 && bytes.count == 3 && bytes[1] == 1 {
+                if bytes[2] == 0 { modulation.remove(channel) } else { modulation.insert(channel) }
+            }
+            if status & 0xF0 == 0xD0 && bytes.count == 2 {
+                if bytes[1] == 0 { pressure.remove(channel) } else { pressure.insert(channel) }
             }
         }
         switch event {
@@ -336,6 +345,24 @@ public struct OutputPort: Sendable {
         if failure != .sent { result = failure }
         return failure
     }
+    /// A hand-over of this whole output (R4 audition reservation): sustain,
+    /// pitch bend, mod wheel and channel pressure return to rest on every channel
+    /// any source moved them; no note, no other control, no All Notes Off.
+    @discardableResult package mutating func neutralizeStandardControls() -> PortSendResult {
+        var failure = releaseControllers()
+        for ch in modulation.sorted() {
+            let target: SpatialRoutingTarget = destination.stripID.map { .audioUnitCC(channel: ch, controller: 1, stripID: $0) } ?? .midiCC(channel: ch, controller: 1)
+            let reset = send(.midiValue(destination: destination, target: target, value: 0))
+            if reset != .sent { failure = reset }
+        }
+        for ch in pressure.sorted() {
+            let target: SpatialRoutingTarget = destination.stripID.map { .audioUnitChannelPressure(channel: ch, stripID: $0) } ?? .midiChannelPressure(channel: ch)
+            let reset = send(.midiValue(destination: destination, target: target, value: 0))
+            if reset != .sent { failure = reset }
+        }
+        if failure != .sent { result = failure }
+        return failure
+    }
     package mutating func release() {
         for key in notes.keys.sorted() {
             send(.noteOff(destination: destination, channel: key.channel, note: notes[key]!))
@@ -505,6 +532,10 @@ public struct OutputRouter: Sendable {
             ports[index].releaseControllers(channel: channel, sparing: channels)
         }
     }
+    /// R4: the standard controls of one output changing hands return to rest there only.
+    public mutating func neutralizeStandardControls(destination: SpatialOutputDestination) {
+        for index in ports.indices where ports[index].accepts(destination) { ports[index].neutralizeStandardControls() }
+    }
     public mutating func resetPrograms() {
         for index in ports.indices { ports[index].resetPrograms() }
     }
@@ -539,7 +570,7 @@ private extension MusicEvent {
                  .audioUnitProgramChange(_, let id), .audioUnitPitchBend(_, let id), .audioUnitChannelPressure(_, let id): return .audioUnit(stripID: id)
             case .audioUnitParameter(let parameter): return .audioUnit(stripID: parameter.stripID)
             case .midiNote, .midiCC, .midiProgramChange, .midiPitchBend, .midiChannelPressure, .midiAllNotesOff: return .midi
-            case .midiEffectParameter, .sceneSwitch, .releaseLayer, .boolean: return nil
+            case .midiEffectParameter, .sceneSwitch, .releaseLayer, .boolean, .chordVariation, .tempoTap, .controllerHaptic: return nil
             }
         case .sceneChanged: return nil
         }

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Wahl der bearbeiteten Rastertopologie. Ein Wechsel wandelt die gespeicherte
 /// Maske in echte Zellen der Zieltopologie um; es ist kein Darstellungsfilter.

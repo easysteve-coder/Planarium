@@ -1,5 +1,5 @@
 import Foundation
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumDomain
 
 /// Spiegelt die Ebenenform eines Dokuments von **vor** dem polaren Cutover.

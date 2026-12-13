@@ -8,10 +8,10 @@ import PlanariumInput
 import PlanariumMIDI
 import PlanariumAudio
 import PlanariumPresets
-import SickPLSCore
-import SickPLSControlCore
-import SickPLSMonitorKit
-import SickPLSMacTransport
+import PlanariumScannerCore
+import PlanariumScannerControlCore
+import PlanariumKit
+import PlanariumScannerMacTransport
 
 final class FakeSend: MIDISendBoundary, @unchecked Sendable {
     private let lock = NSLock()
@@ -97,9 +97,13 @@ private struct FrozenClock: RuntimeClock {
     init(clock: any RuntimeClock = MonotonicRuntimeClock(), clockSinkFactory: @escaping MIDIClockSinkFactory = { _ in nil },
          clockSourceFactory: @escaping MIDIClockSourceFactory = { _, _, _ in nil },
          footswitchDefaults: UserDefaults? = nil,
-         footswitchSourceFactory: @escaping MIDIClockSourceFactory = { _, _, _ in nil }, activityBoundary: (any PerformanceActivityBoundary)? = nil) throws {
+         footswitchSourceFactory: @escaping MIDIClockSourceFactory = { _, _, _ in nil }, activityBoundary: (any PerformanceActivityBoundary)? = nil,
+         midiControllerDefaults: UserDefaults? = nil,
+         midiControllerSourceFactory: @escaping MIDIClockSourceFactory = { _, _, _ in nil },
+         midiControllerInputs: @escaping @MainActor () -> [MIDITargetDescription] = { [] }) throws {
         root = try PlanariumComposition(scanner: scanner, midi: midi, components: components, clock: clock,
-            configuration: .init(offline: true), graph: CompositionGraph(), windows: CompositionWindows(), clockSinkFactory: clockSinkFactory, clockSourceFactory: clockSourceFactory, activityBoundary: activityBoundary, footswitchDefaults: footswitchDefaults, footswitchSourceFactory: footswitchSourceFactory)
+            configuration: .init(offline: true), graph: CompositionGraph(), windows: CompositionWindows(), clockSinkFactory: clockSinkFactory, clockSourceFactory: clockSourceFactory, activityBoundary: activityBoundary, footswitchDefaults: footswitchDefaults, footswitchSourceFactory: footswitchSourceFactory,
+            midiControllerDefaults: midiControllerDefaults, midiControllerSourceFactory: midiControllerSourceFactory, midiControllerInputs: midiControllerInputs)
     }
     func install(tick: Int = 180) throws {
         let layer = SpatialDocumentLayer(id: UUID(), name: "Note", color: .blue, isVisible: true, isActive: true, isLocked: false, isSoloed: false,

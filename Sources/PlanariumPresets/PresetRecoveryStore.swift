@@ -8,7 +8,7 @@ public final class PresetRecoveryStore: @unchecked Sendable {
     public init(url: URL) { self.url = url }
     public static func standard() throws -> PresetRecoveryStore {
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return .init(url: base.appendingPathComponent("SickPLSMonitor/Recovery/Recovery.json"))
+        return .init(url: base.appendingPathComponent("Planarium/Recovery/Recovery.json"))
     }
     public func read() throws -> Snapshot? {
         try queue.sync {

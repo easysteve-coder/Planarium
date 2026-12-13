@@ -1,6 +1,6 @@
 import XCTest
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumPresets
 
 @MainActor final class FactoryPresetLibraryTests: XCTestCase {

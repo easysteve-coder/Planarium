@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// A document-session revision. The owner of the document must never reuse a
 /// value for different contents and must handle exhaustion explicitly.
@@ -27,6 +27,8 @@ public enum CompiledInstrumentError: Error, Equatable, Sendable {
     case invalidDetectionConfiguration
     case invalidMIDIEffects
     case invalidChannelLevel
+    /// A send slot or aux strip outside the bus contract (BUSSE, format 18).
+    case invalidBusRouting
     case incompatibleReusableIndex
     case invalidTempo
     case tooManyChannels(Int)
@@ -34,6 +36,8 @@ public enum CompiledInstrumentError: Error, Equatable, Sendable {
     case revisionOverflow
     case duplicateRoutingID(UUID)
     case nonFiniteProgramValue(layerID: UUID, routingID: UUID)
+    /// A chord variation belongs to a pad gesture; a scanner layer cannot play it.
+    case controllerOnlyTarget(layerID: UUID, routingID: UUID)
     case nonFiniteOverrideValue(layerID: UUID, cell: PolarDeviceLattice)
     case invalidActiveHandle
     case staleActiveHandle
@@ -244,6 +248,10 @@ public struct CompiledInstrument: Equatable, Sendable {
 
     private let columns: [[IndexEntry]]
     public let unavailableRoutingIDs: Set<UUID>
+    /// Strips reserved for the audition keyboard (R4, local, never in the
+    /// document): their routings are unavailable, and `outputClaims` names the
+    /// audition keyboard their first owner. `reserving` replaces the set.
+    public let reservedStrips: Set<UUID>
     let hasArpeggiatorModulation: Bool
     private let midiEffectChains: [UUID: CompiledMIDIEffectChain]
 
@@ -253,7 +261,8 @@ public struct CompiledInstrument: Equatable, Sendable {
                   channels: [InstrumentChannel]? = nil, masterLevelDecibels: Double = 0, midiTarget: InstrumentMIDITarget? = nil,
                   scenes: [SpatialScene] = [], currentSceneID: UUID? = nil,
                   activeLayerIDs: Set<UUID>? = nil, partitionOwner: [UUID: UUID] = [:],
-                  midiEffectChains: [UUID: CompiledMIDIEffectChain]? = nil, sceneGeneration: UInt64? = nil, replacesScene: Bool = false) {
+                  midiEffectChains: [UUID: CompiledMIDIEffectChain]? = nil, sceneGeneration: UInt64? = nil, replacesScene: Bool = false,
+                  reservedStrips: Set<UUID> = []) {
         self.revision = revision
         self.layers = layers
         self.columns = columns
@@ -262,8 +271,11 @@ public struct CompiledInstrument: Equatable, Sendable {
         self.channel = channel
         self.channels = channels ?? [channel]
         let routings = layers.flatMap(\.routings)
-        let unavailable = Set(routings.filter { !$0.target.isAvailable(in: channels ?? [channel]) }.map(\.id))
+        let unavailable = Set(routings.filter {
+            !$0.target.isAvailable(in: channels ?? [channel]) || $0.target.stripID.map(reservedStrips.contains) == true
+        }.map(\.id))
         unavailableRoutingIDs = unavailable
+        self.reservedStrips = reservedStrips
         hasArpeggiatorModulation = routings.contains {
             guard case .midiEffectParameter = $0.target else { return false }
             return !unavailable.contains($0.id)
@@ -288,7 +300,18 @@ public struct CompiledInstrument: Equatable, Sendable {
         Self(revision: revision, layers: layers, columns: columns, statistics: statistics,
              detection: detection, channel: channel, channels: channels, masterLevelDecibels: masterLevelDecibels,
              midiTarget: midiTarget, scenes: scenes, currentSceneID: currentSceneID, activeLayerIDs: activeLayerIDs,
-             partitionOwner: partitionOwner, midiEffectChains: midiEffectChains, sceneGeneration: generation, replacesScene: replacing)
+             partitionOwner: partitionOwner, midiEffectChains: midiEffectChains, sceneGeneration: generation, replacesScene: replacing,
+             reservedStrips: reservedStrips)
+    }
+
+    /// The same plan with `strips` reserved for the audition keyboard instead
+    /// of the current reservation (no accumulation from an earlier target).
+    public func reserving(_ strips: Set<UUID>) -> Self {
+        Self(revision: revision, layers: layers, columns: columns, statistics: statistics,
+             detection: detection, channel: channel, channels: channels, masterLevelDecibels: masterLevelDecibels,
+             midiTarget: midiTarget, scenes: scenes, currentSceneID: currentSceneID, activeLayerIDs: activeLayerIDs,
+             partitionOwner: partitionOwner, midiEffectChains: midiEffectChains, sceneGeneration: sceneGeneration, replacesScene: replacesScene,
+             reservedStrips: strips)
     }
 
     /// Display-only detector settings with the existing immutable cell index.
@@ -297,7 +320,8 @@ public struct CompiledInstrument: Equatable, Sendable {
         Self(revision: revision, layers: layers, columns: columns, statistics: statistics,
              detection: configuration, channel: channel, channels: channels, masterLevelDecibels: masterLevelDecibels,
              midiTarget: midiTarget, scenes: scenes, currentSceneID: currentSceneID, activeLayerIDs: activeLayerIDs,
-             partitionOwner: partitionOwner, midiEffectChains: midiEffectChains, sceneGeneration: sceneGeneration, replacesScene: replacesScene)
+             partitionOwner: partitionOwner, midiEffectChains: midiEffectChains, sceneGeneration: sceneGeneration, replacesScene: replacesScene,
+             reservedStrips: reservedStrips)
     }
 
     internal func withDocumentSettings(detection: DetectionConfiguration, channel: InstrumentChannel,
@@ -314,7 +338,7 @@ public struct CompiledInstrument: Equatable, Sendable {
              midiTarget: midiTarget,
              scenes: scenes, currentSceneID: currentSceneID,
              activeLayerIDs: newActiveLayerIDs ?? activeLayerIDs, partitionOwner: partitionOwner,
-             midiEffectChains: reuseEffects ? midiEffectChains : nil)
+             midiEffectChains: reuseEffects ? midiEffectChains : nil, reservedStrips: reservedStrips)
     }
 
     /// Finds painted cells at one exact device tick and raw distance.

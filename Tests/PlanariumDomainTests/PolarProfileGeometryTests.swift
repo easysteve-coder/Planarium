@@ -1,6 +1,6 @@
 import XCTest
 import func Foundation.pow
-import SickPLSCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class PolarProfileGeometryTests: XCTestCase {

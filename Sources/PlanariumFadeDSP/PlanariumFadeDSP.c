@@ -6,6 +6,7 @@
 struct PlanariumFadeState {
     _Atomic(uint32_t) command;
     _Atomic(uint32_t) reached;
+    _Atomic(uint64_t) invalid; // render calls with a non-finite input sample
     uint32_t serial; // sole control-thread writer
     uint32_t observed; // remaining fields: sole render-thread writer
     uint32_t duration, remaining;
@@ -16,13 +17,15 @@ PlanariumFadeState *planarium_fade_create(void) {
     if (s) {
         atomic_init(&s->command, 0);
         atomic_init(&s->reached, 0);
+        atomic_init(&s->invalid, 0);
         planarium_fade_reset(s, 48000, 0);
     }
     return s;
 }
 void planarium_fade_destroy(PlanariumFadeState *s) { free(s); }
 int planarium_fade_lock_free(PlanariumFadeState *s) {
-    return atomic_is_lock_free(&s->command) && atomic_is_lock_free(&s->reached);
+    return atomic_is_lock_free(&s->command) && atomic_is_lock_free(&s->reached) &&
+        atomic_is_lock_free(&s->invalid);
 }
 uint32_t planarium_fade_request(PlanariumFadeState *s, int silent) {
     uint32_t old = atomic_load_explicit(&s->command, memory_order_acquire);
@@ -41,6 +44,9 @@ void planarium_fade_reset(PlanariumFadeState *s, double rate, int silent) {
     s->step = 0;
     atomic_store_explicit(&s->reached, token, memory_order_release);
 }
+uint64_t planarium_fade_invalid_blocks(PlanariumFadeState *s) {
+    return atomic_load_explicit(&s->invalid, memory_order_relaxed);
+}
 int planarium_fade_reached(PlanariumFadeState *s, uint32_t token) {
     return atomic_load_explicit(&s->reached, memory_order_acquire) == token;
 }
@@ -52,6 +58,7 @@ void planarium_fade_render(PlanariumFadeState *s, AudioBufferList *buffers, uint
         s->remaining = s->duration;
         s->step = (s->target - s->current) / s->duration;
     }
+    int invalid = 0;
     for (uint32_t frame = 0; frame < frames; ++frame) {
         if (s->remaining) {
             s->current += s->step;
@@ -64,8 +71,12 @@ void planarium_fade_render(PlanariumFadeState *s, AudioBufferList *buffers, uint
             AudioBuffer *b = &buffers->mBuffers[buffer];
             float *samples = b->mData;
             if (!samples) continue;
-            for (uint32_t ch = 0; ch < b->mNumberChannels; ++ch)
-                samples[frame * b->mNumberChannels + ch] *= s->current;
+            for (uint32_t ch = 0; ch < b->mNumberChannels; ++ch) {
+                float *sample = &samples[frame * b->mNumberChannels + ch];
+                if (!isfinite(*sample)) invalid = 1; // counted only, the signal is unchanged
+                *sample *= s->current;
+            }
         }
     }
+    if (invalid) atomic_fetch_add_explicit(&s->invalid, 1, memory_order_relaxed);
 }

@@ -1,6 +1,6 @@
 import XCTest
 @testable import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 
 final class PolarCellTransformTests: XCTestCase {
     private func zone(grid: MetricSquareGrid = .quarterMeter, rings: Range<Int> = 2..<4,

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 // Wire form of a surface inside format version 7. Objects are read strictly: an unknown key or an
 // unknown `kind` fails the whole read. A shaped surface stores its original shape and placement

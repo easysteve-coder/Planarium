@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Anzeige-only Teststrahlen fuer die Regler der Detektion. Sie durchlaufen
 /// den Produktdetektor, werden aber nie an Runtime oder Ausgaenge weitergereicht.

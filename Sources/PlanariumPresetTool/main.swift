@@ -1,7 +1,7 @@
 import Foundation
 import PlanariumDomain
 import PlanariumPresets
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 // Pure offline geometry/serialization tool: no AudioHost, MIDI or scanner.
 let arguments = Array(CommandLine.arguments.dropFirst())

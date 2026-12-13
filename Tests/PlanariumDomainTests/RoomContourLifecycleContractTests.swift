@@ -1,6 +1,6 @@
 import XCTest
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 final class RoomContourLifecycleContractTests: XCTestCase {
     func testContourSurvivesBothSessionBoundariesAndPresetReplacementUntilTermination() throws {

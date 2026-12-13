@@ -28,6 +28,8 @@ public struct PatchRecipe: Equatable, Sendable {
         public var instrument: String
         public var effects: [String]
         public var levelDb: Double
+        /// Recipe version 3 only: the channel's arpeggiator (a MIDI effect before the instrument).
+        public var arpeggiator: ArpeggiatorEffect? = nil
     }
     public struct Band: Equatable, Sendable {
         public var id: String
@@ -63,7 +65,7 @@ public struct PatchRecipe: Equatable, Sendable {
                         "outsidePolicy": "regions, playArea and outsidePolicy belong to recipe version 2 (\"version\": 2)"])
             let version = try values.field(Int.self, "version")
             guard version == PatchKitLimits.recipeVersion else {
-                throw PatchKitError("unsupported recipe version \(version) — this kit reads versions \(PatchKitLimits.recipeVersion) and \(PatchKitLimits.recipeVersionTwo)")
+                throw PatchKitError("unsupported recipe version \(version) — this kit reads versions \(PatchKitLimits.recipeVersion), \(PatchKitLimits.recipeVersionTwo) and \(PatchRecipeV3.version)")
             }
             if let mode = try values.optionalField(String.self, "mode"), mode != "gate" {
                 throw PatchKitError("unsupported mode \"\(mode)\" — v1 knows only \"gate\" (a note sounds while the hand is in the band)")
@@ -178,10 +180,14 @@ public struct PatchRecipe: Equatable, Sendable {
     }
 
     /// Channel rules shared by every recipe version; returns the valid channel IDs.
-    static func channelProblems(_ channels: [Channel], into problems: inout [String]) -> Set<String> {
+    /// Only recipe version 3 may carry an arpeggiator; the strip builder is shared.
+    static func channelProblems(_ channels: [Channel], allowsArpeggiator: Bool = false, into problems: inout [String]) -> Set<String> {
         var channelIDs = Set<String>()
         for (index, channel) in channels.enumerated() {
             let at = "channels[\(index)]"
+            if !allowsArpeggiator, channel.arpeggiator != nil {
+                problems.append("\(at): an arpeggiator belongs to recipe version 3")
+            }
             if !PatchKitText.isHandle(channel.id) {
                 problems.append("\(at): id \"\(channel.id)\" must be 1–48 letters, digits, '.', '_' or '-', starting with a letter or digit")
             } else if !channelIDs.insert(channel.id).inserted {

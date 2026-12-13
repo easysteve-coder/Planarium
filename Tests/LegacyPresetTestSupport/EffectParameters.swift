@@ -10,7 +10,7 @@ import PlanariumDomain
 //
 // **Was hier ausdrücklich nicht steht:** jede Zuordnung von
 // Scannerwerten auf Effektparameter. Die `effectSend`-Zonen aus
-// `SickPLSControlCore` bleiben in diesem Slice unangeschlossen.
+// `PlanariumScannerControlCore` bleiben in diesem Slice unangeschlossen.
 
 import Foundation
 

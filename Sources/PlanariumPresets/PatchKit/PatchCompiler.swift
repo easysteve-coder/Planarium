@@ -24,6 +24,8 @@ public struct PatchPlan: Equatable, Sendable {
         public let shape: String, placement: String, extent: String
         /// Grid cells the shape produced, and the cells that remain in the preset.
         public let generatedCells: Int, cells: Int
+        /// Version 3: how the region plays.
+        public var play: String? = nil
     }
     public let name: String
     public let channels: [ChannelLine]
@@ -34,8 +36,18 @@ public struct PatchPlan: Equatable, Sendable {
     public var playArea = ""
     public var outsidePolicy = ""
     public var regions: [RegionLine] = []
+    /// Version 3: the written file format, the scenes and the unchecked effect parameters.
+    public var formatVersion: Int?
+    public var sceneLines: [String] = []
+    public var effectChecks: [String] = []
+    /// W3: the game controller and the MIDI sources.
+    public var padLines: [String] = []
+    public var midiLines: [String] = []
+    /// W2b: channels with an arpeggiator.
+    public var arpeggiatorLines: [String] = []
 
     public func render() -> String {
+        if version == PatchRecipeV3.version { return renderVersionThree() }
         if version == PatchKitLimits.recipeVersionTwo { return renderVersionTwo() }
         var lines = ["Patch \"\(name)\" — recipe version \(PatchKitLimits.recipeVersion), mode gate (a note sounds while the hand is inside its band)"]
         lines.append("")
@@ -72,6 +84,8 @@ public struct PatchDrawing: Sendable {
         public let notes: [Int]
         /// Ordered by ring, then tick.
         public let cells: [PolarDeviceLattice]
+        /// Version 3: how the region plays (the legend says this instead of notes).
+        public var play: String? = nil
     }
     public struct Overlap: Equatable, Sendable {
         public let left: String, right: String, cells: Int, sameChannel: Bool
@@ -99,13 +113,14 @@ public enum PatchCompiler {
         switch recipe {
         case .v1(let recipe): return try compile(recipe: recipe, catalog: catalog)
         case .v2(let recipe): return try compile(recipe: recipe, catalog: catalog)
+        case .v3(let recipe): return try compile(recipe: recipe, catalog: catalog)
         }
     }
 
     // MARK: Shared steps
 
     /// Resolves each referenced alias once; reports every missing or damaged one.
-    private static func resolveSounds(_ channels: [PatchRecipe.Channel], catalog: SoundCatalog,
+    static func resolveSounds(_ channels: [PatchRecipe.Channel], catalog: SoundCatalog,
                                       problems: inout [String]) -> (sounds: [String: ResolvedSound], stateFiles: [URL]) {
         var sounds: [String: ResolvedSound] = [:]
         var stateFiles: [URL] = []
@@ -135,7 +150,7 @@ public enum PatchCompiler {
         return (sounds, stateFiles)
     }
 
-    private static func strips(_ channels: [PatchRecipe.Channel], sounds: [String: ResolvedSound]) -> [InstrumentChannel] {
+    static func strips(_ channels: [PatchRecipe.Channel], sounds: [String: ResolvedSound]) -> [InstrumentChannel] {
         let palette: [SpatialLayerColor] = [.blue, .orange, .green, .purple]
         var strips: [InstrumentChannel] = []
         for (index, channel) in channels.enumerated() {
@@ -149,6 +164,11 @@ public enum PatchCompiler {
                 instrument: InstrumentPlugin(identity: instrument.identity, state: instrument.state), inserts: inserts,
                 levelDecibels: channel.levelDb, id: PatchIdentity.uuid("channel", channel.id),
                 name: channel.name ?? channel.id, color: palette[index % palette.count]))
+            if let arp = channel.arpeggiator {
+                var effect = InstrumentMIDIEffect(arpeggiator: arp)
+                effect.id = PatchIdentity.uuid("arpeggiator", channel.id)
+                strips[strips.count - 1].midiEffects = [effect]
+            }
         }
         return strips
     }
@@ -185,7 +205,7 @@ public enum PatchCompiler {
         catch { throw PatchKitError("the production preset codec rejected the patch: \(error)") }
     }
 
-    private static func channelLines(_ channels: [PatchRecipe.Channel], sounds: [String: ResolvedSound]) -> [PatchPlan.ChannelLine] {
+    static func channelLines(_ channels: [PatchRecipe.Channel], sounds: [String: ResolvedSound]) -> [PatchPlan.ChannelLine] {
         channels.map { channel in
             let instrument = sounds[channel.instrument]!
             return .init(id: channel.id, name: channel.name ?? channel.id, levelDb: channel.levelDb,
@@ -263,45 +283,16 @@ public enum PatchCompiler {
         var drawn: [PatchDrawing.Region] = [], lines: [PatchPlan.RegionLine] = [], notices: [String] = []
         let area = recipe.playArea
         for region in recipe.regions {
-            let placed = PatchPlacedShape(shape: region.shape, transform: region.transform)
-            let generated = try placed.cells(candidates: &candidates, cellBudget: &budget)
-            let inside = generated.filter { area.contains(ring: $0.ring, tick: $0.sector) }
-            let outside = generated.count - inside.count
-            let bounds = placed.worldBounds, e = PatchGrid.epsilon
-            var isSector = false
-            if case .ringSector = region.shape { isSector = true }
-            let behind = !isSector && bounds.minY < -e
-            let who = "region \"\(region.id)\""
-            let extent = "x \(PatchNumber.text(bounds.minX))…\(PatchNumber.text(bounds.maxX)), y \(PatchNumber.text(bounds.minY))…\(PatchNumber.text(bounds.maxY)) cm"
-            if inside.isEmpty {
-                if !isSector && bounds.maxY <= e {
-                    problems.append("\(who): lies entirely behind the scanner (y < 0), where nothing can be measured — extent \(extent)")
-                } else if generated.isEmpty && bounds.disjoint(from: area.bounds) {
-                    problems.append("\(who): lies completely outside the play area — extent \(extent), play area \(area.summary)")
-                } else if generated.isEmpty {
-                    problems.append("\(who): produces no cells — the shape (extent \(extent)) is smaller than the 1 cm / 0.5° grid at this place or lies where no grid point exists; make it larger or move it")
-                } else {
-                    problems.append("\(who): lies completely outside the play area — all \(generated.count) cells are outside (extent \(extent), play area \(area.summary))")
-                }
-                continue
-            }
-            if outside > 0 || behind {
-                let reasons = [outside > 0 ? "\(outside) of \(generated.count) cells lie outside the play area" : nil,
-                               behind ? "part of the shape lies behind the scanner (y < 0), where nothing can be measured" : nil].compactMap { $0 }.joined(separator: "; ")
-                switch recipe.outsidePolicy {
-                case .error:
-                    problems.append("\(who): \(reasons) (extent \(extent), play area \(area.summary)) — move or shrink it, or set \"outsidePolicy\": \"clip\" to cut it off (the cut is then reported)")
-                case .clip:
-                    notices.append("\(who) clipped to the play area: \(generated.count) grid cells → \(inside.count) kept, \(outside) removed" + (behind ? "; the part behind the scanner has no cells" : ""))
-                }
-            }
+            guard let (inside, generated, extent) = try place(id: region.id, shape: region.shape, transform: region.transform, area: area,
+                                                              policy: recipe.outsidePolicy, candidates: &candidates, budget: &budget,
+                                                              problems: &problems, notices: &notices) else { continue }
             let velocity = region.velocity ?? recipe.velocity
             let notes = region.notes.compactMap(\.midi)
             drawn.append(.init(id: region.id, label: region.label ?? region.id, channel: region.channel, color: region.color, notes: notes, cells: inside))
             lines.append(.init(id: region.id, label: region.label ?? region.id, channel: region.channel, color: region.color,
                                velocity: velocity, notes: notes, shape: region.shape.summary,
                                placement: Self.placement(region), extent: extent,
-                               generatedCells: generated.count, cells: inside.count))
+                               generatedCells: generated, cells: inside.count))
         }
         guard problems.isEmpty else { throw PatchKitError(problems) }
 
@@ -335,7 +326,47 @@ public enum PatchCompiler {
                           drawing: PatchDrawing(name: recipe.name, version: 2, playArea: area, regions: drawn, overlaps: overlaps))
     }
 
-    private static func placement(_ region: PatchRecipeV2.Region) -> String {
+    /// Shape → finished grid cells inside the play area, with the same texts
+    /// for every recipe version; nil when the region keeps no cell.
+    static func place(id: String, shape: PatchShape, transform: PatchTransform, area: PatchPlayArea,
+                  policy: PatchRecipeV2.OutsidePolicy, candidates: inout Int, budget: inout Int,
+                  problems: inout [String], notices: inout [String]) throws -> (inside: [PolarDeviceLattice], generated: Int, extent: String)? {
+        let placed = PatchPlacedShape(shape: shape, transform: transform)
+        let generated = try placed.cells(candidates: &candidates, cellBudget: &budget)
+        let inside = generated.filter { area.contains(ring: $0.ring, tick: $0.sector) }
+        let outside = generated.count - inside.count
+        let bounds = placed.worldBounds, e = PatchGrid.epsilon
+        var isSector = false
+        if case .ringSector = shape { isSector = true }
+        let behind = !isSector && bounds.minY < -e
+        let who = "region \"\(id)\""
+        let extent = "x \(PatchNumber.text(bounds.minX))…\(PatchNumber.text(bounds.maxX)), y \(PatchNumber.text(bounds.minY))…\(PatchNumber.text(bounds.maxY)) cm"
+        if inside.isEmpty {
+            if !isSector && bounds.maxY <= e {
+                problems.append("\(who): lies entirely behind the scanner (y < 0), where nothing can be measured — extent \(extent)")
+            } else if generated.isEmpty && bounds.disjoint(from: area.bounds) {
+                problems.append("\(who): lies completely outside the play area — extent \(extent), play area \(area.summary)")
+            } else if generated.isEmpty {
+                problems.append("\(who): produces no cells — the shape (extent \(extent)) is smaller than the 1 cm / 0.5° grid at this place or lies where no grid point exists; make it larger or move it")
+            } else {
+                problems.append("\(who): lies completely outside the play area — all \(generated.count) cells are outside (extent \(extent), play area \(area.summary))")
+            }
+            return nil
+        }
+        if outside > 0 || behind {
+            let reasons = [outside > 0 ? "\(outside) of \(generated.count) cells lie outside the play area" : nil,
+                           behind ? "part of the shape lies behind the scanner (y < 0), where nothing can be measured" : nil].compactMap { $0 }.joined(separator: "; ")
+            switch policy {
+            case .error:
+                problems.append("\(who): \(reasons) (extent \(extent), play area \(area.summary)) — move or shrink it, or set \"outsidePolicy\": \"clip\" to cut it off (the cut is then reported)")
+            case .clip:
+                notices.append("\(who) clipped to the play area: \(generated.count) grid cells → \(inside.count) kept, \(outside) removed" + (behind ? "; the part behind the scanner has no cells" : ""))
+            }
+        }
+        return (inside, generated.count, extent)
+    }
+
+    static func placement(_ region: PatchRecipeV2.Region) -> String {
         if case .ringSector = region.shape { return "centred on the scanner" }
         let t = region.transform
         return "at (\(PatchNumber.text(t.xCm)), \(PatchNumber.text(t.yCm))) cm, rot \(PatchNumber.text(t.rotationDegrees))°, mirrorX \(t.mirrorX)"
@@ -391,6 +422,67 @@ extension PatchPlan {
             let cells = region.cells == region.generatedCells ? String(region.cells) : "\(region.cells) of \(region.generatedCells)"
             lines.append(row([region.id, region.shape, region.placement, notes, region.channel, String(region.velocity), cells]))
             lines.append("  " + String(repeating: " ", count: widths[0]) + " extent \(region.extent) · color \(region.color)")
+        }
+        if !notices.isEmpty {
+            lines.append("")
+            lines.append("Notes")
+            lines.append(contentsOf: notices.map { "  " + $0 })
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+extension PlanariumPresets.PatchPlan {
+    func renderVersionThree() -> String {
+        var lines = ["Patch \"\(name)\" — recipe version 3, written as preset format \(formatVersion.map(String.init) ?? "?")"]
+        lines.append("")
+        lines.append("Coordinates: centimetres, scanner fixed at (0, 0), +x right, +y forward, visible half space y >= 0.")
+        lines.append("Directions (directionDegrees) are mathematical angles of the finished cells: 0° = +x right, 90° = +y forward, 180° = left; values run along them in fixed world terms (rotating a region does not turn them), not along the radius.")
+        lines.append("Play area: \(playArea) — a chosen playing section, not a measured room. Outside policy: \(outsidePolicy).")
+        lines.append("")
+        lines.append("Channels (sound aliases; states are checked for structure only, not listened to)")
+        for channel in channels {
+            let effects = channel.effects.isEmpty ? "no effects"
+                : "effects " + channel.effects.enumerated().map { "\($0.offset + 1): \($0.element.alias) [\($0.element.identity), \($0.element.stateBytes) B]" }.joined(separator: " → ")
+            lines.append("  \(PatchKitText.pad(channel.id, 12)) \(channel.instrument) [\(channel.instrumentIdentity), \(channel.instrumentStateBytes) B] · \(effects) · level \(channel.levelDb) dB")
+        }
+        lines.append(contentsOf: arpeggiatorLines.map { "  " + $0 })
+        lines.append("")
+        lines.append("Regions (CELLS = real 1 cm / 0.5° grid cells in the preset)")
+        let widths = [10, 26, 40, 10, 14]
+        func row(_ values: [String]) -> String {
+            "  " + values.enumerated().map { PatchKitText.pad($0.element, widths[$0.offset]) }.joined(separator: " ")
+        }
+        lines.append(row(["ID", "SHAPE", "PLACEMENT", "CHANNEL", "CELLS"]))
+        for region in regions {
+            let cells = region.cells == region.generatedCells ? String(region.cells) : "\(region.cells) of \(region.generatedCells)"
+            lines.append(row([region.id, region.shape, region.placement, region.channel, cells]))
+            var plays = region.play ?? ""
+            if plays.hasPrefix("notes") {
+                plays += " · " + region.notes.map { PatchNoteName.name(for: $0) + "=" + String($0) }.joined(separator: ",") + " · vel \(region.velocity)"
+            }
+            lines.append("  " + String(repeating: " ", count: widths[0]) + " plays \(plays)")
+            lines.append("  " + String(repeating: " ", count: widths[0]) + " extent \(region.extent) · color \(region.color)")
+        }
+        if !sceneLines.isEmpty {
+            lines.append("")
+            lines.append("Scenes (in order for next/previous; ▶ plays after loading)")
+            lines.append(contentsOf: sceneLines)
+        }
+        if !padLines.isEmpty {
+            lines.append("")
+            lines.append("Game controller (not part of scenes; angles: 0° right, 90° up)")
+            lines.append(contentsOf: padLines.map { "  " + $0 })
+        }
+        if !midiLines.isEmpty {
+            lines.append("")
+            lines.append("MIDI sources (the source id is the key this Mac binds a device to; Ch = input channel, \"channel\" = target strip)")
+            lines.append(contentsOf: midiLines.map { "  " + $0 })
+        }
+        if !effectChecks.isEmpty {
+            lines.append("")
+            lines.append("Effect parameters")
+            lines.append(contentsOf: effectChecks.map { "  " + $0 })
         }
         if !notices.isEmpty {
             lines.append("")

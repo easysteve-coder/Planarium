@@ -31,10 +31,10 @@ def environment(build):
         load = list(os.getloadavg())
     except OSError:
         load = None
-    return dict(commit=os.environ.get("SICK_PERF_COMMIT", "unbekannt"), build=build,
+    return dict(commit=os.environ.get("PLANARIUM_PERF_COMMIT", "unbekannt"), build=build,
                 hardware=hardware, macOS=platform.mac_ver()[0] or "unbekannt",
                 cores=os.cpu_count(), load_1_5_15=load,
-                run=os.environ.get("SICK_PERF_RUN", "einzeln"))
+                run=os.environ.get("PLANARIUM_PERF_RUN", "einzeln"))
 
 
 def report():

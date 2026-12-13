@@ -1,6 +1,6 @@
-import SickPLSMonitorKit
+import PlanariumKit
 import XCTest
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumDomain
 
 private let q2TestSession = UUID(uuidString: "00000000-0000-0000-0000-0000000000F1")!
@@ -474,6 +474,44 @@ final class CompiledInstrumentTests: XCTestCase {
         }
     }
 
+    /// VARIATION V2: a chord variation is a pad gesture; on a scanner layer it is refused, not silently zero.
+    func testAChordVariationOnAScannerLayerIsRefused() throws {
+        let routing = SpatialRouting(target: .chordVariation(kind: .sus4, targetLayers: [UUID()]), program: .constant(1))
+        let scanner = layer(cells: [try cell(1, 1)], routings: [routing])
+        XCTAssertThrowsError(try SpatialInstrumentCompiler.compile(try document(layers: [scanner]), revision: revision)) { error in
+            XCTAssertEqual(error as? CompiledInstrumentError, .controllerOnlyTarget(layerID: scanner.id, routingID: routing.id))
+        }
+    }
+
+    /// Codex TAP C: tap tempo is a controller target; on a scanner layer it is refused, not silently ignored.
+    func testATapTempoOnAScannerLayerIsRefused() throws {
+        let routing = SpatialRouting(target: .tempoTap, program: .constant(1))
+        let scanner = layer(cells: [try cell(1, 1)], routings: [routing])
+        XCTAssertThrowsError(try SpatialInstrumentCompiler.compile(try document(layers: [scanner]), revision: revision)) { error in
+            XCTAssertEqual(error as? CompiledInstrumentError, .controllerOnlyTarget(layerID: scanner.id, routingID: routing.id))
+        }
+    }
+
+    /// STICKFLÄCHE S1b: a half-axis or radial sweep reads a stick; a scanner layer refuses it.
+    func testAHalfAxisOrRadialSweepOnAScannerLayerIsRefused() throws {
+        for span in SpatialValueSpan.allCases {
+            let routing = SpatialRouting(target: .midiCC(channel: 0, controller: 74), program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear, span: span))
+            let scanner = layer(cells: [try cell(1, 1)], routings: [routing])
+            XCTAssertThrowsError(try SpatialInstrumentCompiler.compile(try document(layers: [scanner]), revision: revision)) { error in
+                XCTAssertEqual(error as? CompiledInstrumentError, .controllerOnlyTarget(layerID: scanner.id, routingID: routing.id))
+            }
+        }
+    }
+
+    /// BEWEGUNG G3: vibration is a pad target; a scanner layer refuses it.
+    func testAVibrationOnAScannerLayerIsRefused() throws {
+        let routing = SpatialRouting(target: .controllerHaptic, program: .constant(1))
+        let scanner = layer(cells: [try cell(1, 1)], routings: [routing])
+        XCTAssertThrowsError(try SpatialInstrumentCompiler.compile(try document(layers: [scanner]), revision: revision)) { error in
+            XCTAssertEqual(error as? CompiledInstrumentError, .controllerOnlyTarget(layerID: scanner.id, routingID: routing.id))
+        }
+    }
+
     func testF2HandlesRejectWrongKeyStaleRevisionAndForeignCell() throws {
         let id = UUID(); let cellA = try cell(10, 10); let cellB = try cell(20, 20)
         let documentA = try document(layers: [layer(id: id, cells: [cellA])])
@@ -541,7 +579,7 @@ final class CompiledInstrumentTests: XCTestCase {
 
     func testS1ForbiddenTargetsDoNotNameM3aTypes() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let forbidden = ["Sources/SickPLSMonitor", "Sources/PlanariumPresets"]
+        let forbidden = ["Sources/Planarium", "Sources/PlanariumPresets"]
         let names = ["CompiledInstrument", "SpatialInstrumentCompiler", "DeviceLatticeHitGeometry", "DeviceTickSpan", "DeviceTickMeasurement"]
         for directory in forbidden {
             let url = root.appendingPathComponent(directory)

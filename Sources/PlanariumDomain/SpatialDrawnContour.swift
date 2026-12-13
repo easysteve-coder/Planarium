@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Session-only angular drawing. No document encoder or profile-path geometry.
 public struct SpatialDrawnContour: Equatable, Sendable {

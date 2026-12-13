@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 import PlanariumMusicCore
 
 /// The scanner's activation identity is its polar device cell.

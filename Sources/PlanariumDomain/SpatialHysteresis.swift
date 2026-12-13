@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Räumliche, nicht zeitbasierte Ruhezone der Zellwahl.
 public struct SpatialHysteresisConfiguration: Equatable, Sendable {

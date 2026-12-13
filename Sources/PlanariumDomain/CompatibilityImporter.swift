@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Benannte Ablehnungen an der additiven Legacy-Kompatibilitätsgrenze.
 public enum CompatibilityImportError: Error, Equatable, Sendable {

@@ -3,7 +3,7 @@ import Dispatch
 import Foundation
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 // Test-only fakes guard every field with their respective lock. These are the
 // external boundaries, not alternate implementations of Runtime or Router.

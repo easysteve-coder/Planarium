@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Reine Halteprüfung für das V2-Geräteraster. Sie bildet keine Zelle aus
 /// einer Spanne; sie prüft nur eine bereits gewählte, revisionsgebundene Zelle.

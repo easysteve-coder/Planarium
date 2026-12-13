@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import PlanariumDomain
-import PLSDeviceValues
+import PlanariumScannerValues
 @testable import PlanariumPresets
 
 /// Patch Construction Kit v2: shapes, placement, play area, clipping, raster overlap and the SVG preview.
@@ -128,7 +128,8 @@ final class PatchKitV2Tests: XCTestCase {
                       contains: "bands belong to recipe version 1")
         expectFailure(recipeV2(["{\"id\":\"a\",\"fromCm\":40,\"toCm\":60,\"shape\":\(circle(5)),\"note\":\"C4\",\"channel\":\"ch\",\"color\":\"#4CAF50\"}"]),
                       contains: "distance bands are version 1")
-        expectFailure(#"{"version":3,"name":"T","channels":[],"bands":[]}"#, contains: "unsupported recipe version 3", "versions 1 and 2")
+        expectFailure(#"{"version":3,"name":"T","channels":[],"bands":[]}"#, contains: "bands belong to recipe version 1")
+        expectFailure(#"{"version":4,"name":"T","channels":[],"bands":[]}"#, contains: "unsupported recipe version 4", "versions 1, 2 and 3")
         expectFailure(recipeV2([region("a", shape: circle(5))], top: #""mode":"arpeggio","#), contains: "unsupported mode")
         expectFailure(recipeV2([region("a", shape: circle(5))], top: #""outsidePolicy":"shrink","#), contains: "outsidePolicy \"shrink\" is unknown")
     }

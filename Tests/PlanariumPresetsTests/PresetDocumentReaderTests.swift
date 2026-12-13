@@ -2,8 +2,8 @@
 import PlanariumDomain
 import Foundation
 import XCTest
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 @testable import PlanariumPresets
 
 final class LegacyPresetDocumentReaderTests: XCTestCase {

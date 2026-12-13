@@ -1,6 +1,6 @@
 import XCTest
 @testable import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 final class LegacyOverrideMigrationTests: XCTestCase {
 

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 public enum SpatialInstrumentCompiler {
     public static func compile(
@@ -135,6 +135,16 @@ public enum SpatialInstrumentCompiler {
                 guard routingIDs.insert(routing.id).inserted else {
                     throw CompiledInstrumentError.duplicateRoutingID(routing.id)
                 }
+                // Chord variations and tap tempo are controller targets: the scanner has no path for them.
+                switch routing.target {
+                case .chordVariation, .tempoTap, .controllerHaptic:
+                    throw CompiledInstrumentError.controllerOnlyTarget(layerID: layer.id, routingID: routing.id)
+                default: break
+                }
+                // A half-axis or radial sweep reads a stick position (S1b); a scanner cell has none.
+                if case .continuous(_, _, _, _, _?) = routing.program {
+                    throw CompiledInstrumentError.controllerOnlyTarget(layerID: layer.id, routingID: routing.id)
+                }
                 if let root = routing.chordRootMIDINote, !(0...127).contains(root) {
                     throw CompiledInstrumentError.nonFiniteProgramValue(layerID: layer.id, routingID: routing.id)
                 }
@@ -166,7 +176,7 @@ public enum SpatialInstrumentCompiler {
             }
         case .constant(let value):
             guard finite(value) else { throw CompiledInstrumentError.nonFiniteProgramValue(layerID: layerID, routingID: routingID) }
-        case let .continuous(minimum, maximum, direction, _):
+        case let .continuous(minimum, maximum, direction, _, _):
             guard finite(minimum), finite(maximum), finite(direction),
                   (maximum - minimum).isFinite else {
                 throw CompiledInstrumentError.nonFiniteProgramValue(layerID: layerID, routingID: routingID)

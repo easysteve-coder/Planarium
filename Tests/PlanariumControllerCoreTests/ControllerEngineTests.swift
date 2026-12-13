@@ -7,15 +7,15 @@ final class ControllerEngineTests: XCTestCase {
     private let session = UUID(uuidString: "C0000000-0000-0000-0000-0000000000AA")!
 
     private func note(_ element: ControllerElement, _ number: Int, transition: SpatialNoteTransition = .retrigger,
-                      zone: ControllerZone = .whole, channel: UInt8 = 0) -> ControllerAssignment {
+                      zone: ControllerZone = .whole, channel: UInt8 = 0) -> ControllerLayer {
         .init(name: element.displayName, color: .blue, element: element, zone: zone,
               routing: .init(target: .audioUnitNote(channel: channel, stripID: strip),
                              program: .singleNote(note: number, velocity: 90, transition: transition)))
     }
 
-    private func engine(_ assignments: [ControllerAssignment], established: [OutputClaim] = []) throws -> ControllerEngine {
+    private func engine(_ assignments: [ControllerLayer], established: [OutputClaim] = []) throws -> ControllerEngine {
         var engine = ControllerEngine()
-        let compiled = try CompiledControllerLayout(.init(assignments: assignments), source: .controller(0), sumEndpoint: nil, established: established)
+        let compiled = try CompiledControllerLayout(.init(layers: assignments), source: .controller(0), sumEndpoint: nil, established: established)
         _ = engine.install(compiled, at: 0)
         _ = engine.apply(.connected(session: session, name: "DualSense"))
         // The connection's first report: nothing held.
@@ -106,6 +106,104 @@ final class ControllerEngineTests: XCTestCase {
         XCTAssertEqual(offs(next), [48])
     }
 
+    /// Owner 18.11.: a held chord pressed again strikes again, it is never ignored.
+    func testHoldUntilNextPressedAgainStrikesTheSameChordAgain() throws {
+        let chord = ControllerLayer(name: "vi", color: .blue, element: .dpadLeft,
+                                         routing: .init(target: .audioUnitNote(channel: 0, stripID: strip),
+                                                        program: .chord(notes: [57, 60, 64], velocity: 96, transition: .holdUntilNext)))
+        var engine = try engine([chord])
+        XCTAssertEqual(ons(report(&engine, .init(pressed: [.dpadLeft]), at: 0)), [57, 60, 64])
+        XCTAssertEqual(report(&engine, .neutral, at: 0.2), [], "held until the next press")
+        let again = report(&engine, .init(pressed: [.dpadLeft]), at: 0.4)
+        XCTAssertEqual(offs(again), [57, 60, 64], "the ringing chord ends first")
+        XCTAssertEqual(ons(again), [57, 60, 64], "then sounds anew")
+        XCTAssertEqual(report(&engine, .init(pressed: [.dpadLeft]), at: 0.5), [], "holding the button is no new press")
+        XCTAssertEqual(engine.soundingNoteCount, 3)
+    }
+
+    /// A shared pitch of the next chord is struck anew too: a press is a new attack.
+    func testHoldUntilNextNextChordStrikesASharedPitchAgain() throws {
+        func chord(_ element: ControllerElement, _ notes: [Int]) -> ControllerLayer {
+            .init(name: element.displayName, color: .blue, element: element,
+                  routing: .init(target: .audioUnitNote(channel: 0, stripID: strip),
+                                 program: .chord(notes: notes, velocity: 96, transition: .holdUntilNext)))
+        }
+        var engine = try engine([chord(.dpadDown, [48, 52, 55]), chord(.dpadRight, [55, 59, 62])])
+        _ = report(&engine, .init(pressed: [.dpadDown]), at: 0)
+        _ = report(&engine, .neutral, at: 0.2)
+        let next = report(&engine, .init(pressed: [.dpadRight]), at: 0.4)
+        XCTAssertEqual(offs(next).sorted(), [48, 52, 55])
+        XCTAssertEqual(ons(next).sorted(), [55, 59, 62])
+        XCTAssertEqual(engine.soundingNoteCount, 3)
+    }
+
+    /// Legato keeps its meaning: moving within a melody never re-attacks a held pitch.
+    func testLegatoNeverReattacksAHeldPitch() throws {
+        var engine = try engine([note(.cross, 60, transition: .legato)])
+        XCTAssertEqual(ons(report(&engine, .init(pressed: [.cross]), at: 0)), [60])
+        XCTAssertEqual(report(&engine, .init(pressed: [.cross]), at: 0.1), [])
+    }
+
+    // MARK: Touch gestures (E4)
+
+    private func touch(_ one: ControllerPoint?, _ two: ControllerPoint? = nil, pressed: Set<ControllerElement> = []) -> ControllerState {
+        var positions: [ControllerElement: ControllerPoint] = [:]
+        positions[.touchpad] = one; positions[.touchpadSecond] = two
+        return .init(pressed: pressed, positions: positions)
+    }
+
+    func testASwipeStrikesOnceAndEndsWithTheFinger() throws {
+        var engine = try engine([note(.swipeRight, 62)])
+        XCTAssertEqual(report(&engine, touch(.init(x: -0.6, y: 0.1)), at: 1), [])
+        XCTAssertEqual(ons(report(&engine, touch(.init(x: 0.0, y: 0.1)), at: 1.1)), [62])
+        XCTAssertEqual(report(&engine, touch(.init(x: -0.3, y: 0.1)), at: 1.2), [], "one edge per contact")
+        XCTAssertEqual(offs(report(&engine, touch(nil), at: 1.3)), [62])
+    }
+
+    /// Only a new touch sample moves the gestures: a button report while the
+    /// finger rests does not stretch the swipe window or invent a movement.
+    func testAButtonReportIsNoTouchSample() throws {
+        var engine = try engine([note(.swipeRight, 62), note(.cross, 36)])
+        _ = report(&engine, touch(.init(x: -0.6, y: 0.1)), at: 1)
+        _ = report(&engine, touch(.init(x: -0.6, y: 0.1), pressed: [.cross]), at: 1.5)
+        XCTAssertEqual(ons(report(&engine, touch(.init(x: 0.0, y: 0.1)), at: 1.6)), [],
+                       "landed 0.6 s ago: too slow, the button report did not restart the window")
+    }
+
+    func testSpreadPlaysAControlAndPanicKeepsThePairSilentUntilLifted() throws {
+        let spread = ControllerLayer(name: "Spread", color: .blue, element: .touchpadSpread,
+                                          routing: .init(target: .audioUnitCC(channel: 0, controller: 1, stripID: strip),
+                                                         program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear)))
+        var engine = try engine([spread])
+        _ = report(&engine, touch(.init(x: -0.2, y: 0.1), .init(x: 0.2, y: 0.1)), at: 1)
+        let wide = report(&engine, touch(.init(x: -0.5, y: 0.1), .init(x: 0.5, y: 0.1)), at: 1.1)
+        XCTAssertFalse(wide.isEmpty, "spreading sends the control")
+        XCTAssertTrue(engine.playingAssignmentIDs.contains(spread.id))
+        _ = engine.panic()
+        XCTAssertEqual(report(&engine, touch(.init(x: -0.8, y: 0.1), .init(x: 0.8, y: 0.1)), at: 1.2), [],
+                       "the same fingers after Panic play nothing")
+        XCTAssertFalse(engine.playingAssignmentIDs.contains(spread.id))
+        _ = report(&engine, touch(nil), at: 1.3)
+        _ = report(&engine, touch(.init(x: -0.2, y: 0.1), .init(x: 0.2, y: 0.1)), at: 1.4)
+        XCTAssertFalse(report(&engine, touch(.init(x: -0.5, y: 0.1), .init(x: 0.5, y: 0.1)), at: 1.5).isEmpty,
+                       "after lifting, a new pair plays again")
+    }
+
+    func testFingersAlreadyOnThePadAtConnectionPlayNothing() throws {
+        var engine = ControllerEngine()
+        let compiled = try CompiledControllerLayout(.init(layers: [note(.swipeRight, 62)]), source: .controller(0), sumEndpoint: nil)
+        _ = engine.install(compiled, at: 0)
+        _ = engine.apply(.connected(session: session, name: "DualSense"))
+        _ = engine.apply(.state(session: session, sequence: 0x8000_0000, time: 0, touch(.init(x: -0.6, y: 0.1))))
+        XCTAssertEqual(report(&engine, touch(.init(x: 0.0, y: 0.1)), at: 0.1), [], "the first report is a baseline")
+    }
+
+    func testTheSimulationSetsGesturesDirectly() throws {
+        var engine = try engine([note(.swipeUp, 64)])
+        XCTAssertEqual(ons(engine.simulate(.init(pressed: [.swipeUp]), at: 1)), [64])
+        XCTAssertEqual(offs(engine.simulate(.neutral, at: 1.1)), [64])
+    }
+
     func testToggleLatchesOnFirstPressAndReleasesOnSecond() throws {
         var engine = try engine([note(.r1, 64, transition: .toggle)])
         XCTAssertEqual(ons(report(&engine, .init(pressed: [.r1]), at: 0)), [64])
@@ -130,7 +228,7 @@ final class ControllerEngineTests: XCTestCase {
     }
 
     func testTriggerAsContinuousControlSendsItsTravel() throws {
-        let filter = ControllerAssignment(name: "Filter", color: .orange, element: .r2,
+        let filter = ControllerLayer(name: "Filter", color: .orange, element: .r2,
             routing: .init(target: .audioUnitCC(channel: 0, controller: 74, stripID: strip), program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear)))
         var engine = try engine([filter])
         let events = report(&engine, .init(values: [.r2: 0.5]), at: 0)
@@ -138,7 +236,7 @@ final class ControllerEngineTests: XCTestCase {
     }
 
     func testDisconnectResetsOnlyOwnSustain() throws {
-        let sustain = ControllerAssignment(name: "Sustain", color: .green, element: .l1,
+        let sustain = ControllerLayer(name: "Sustain", color: .green, element: .l1,
             routing: .init(target: .midiCC(channel: 0, controller: 64), program: .constant(1)))
         var engine = try engine([sustain])
         _ = report(&engine, .init(pressed: [.l1]), at: 0)
@@ -150,13 +248,13 @@ final class ControllerEngineTests: XCTestCase {
     func testScannerOwnedTargetIsRejectedPerClass() throws {
         let scannerNotes = OutputClaim(source: .scanner, target: .audioUnit(stripID: strip), outputClass: .notes)
         let notes = note(.cross, 36)
-        let cc = ControllerAssignment(name: "Filter", color: .orange, element: .r2,
+        let cc = ControllerLayer(name: "Filter", color: .orange, element: .r2,
             routing: .init(target: .audioUnitCC(channel: 0, controller: 74, stripID: strip), program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear)))
-        let bank = ControllerAssignment(name: "Bank", color: .orange, element: .l2,
+        let bank = ControllerLayer(name: "Bank", color: .orange, element: .l2,
             routing: .init(target: .audioUnitCC(channel: 0, controller: 0, stripID: strip), program: .constant(1)))
-        let allOff = ControllerAssignment(name: "Off", color: .orange, element: .home,
+        let allOff = ControllerLayer(name: "Off", color: .orange, element: .home,
             routing: .init(target: .audioUnitCC(channel: 0, controller: 123, stripID: strip), program: .constant(0)))
-        let compiled = try CompiledControllerLayout(.init(assignments: [notes, cc, bank, allOff]), source: .controller(0),
+        let compiled = try CompiledControllerLayout(.init(layers: [notes, cc, bank, allOff]), source: .controller(0),
                                                     sumEndpoint: nil, established: [scannerNotes])
         XCTAssertEqual(Set(compiled.playable.map { $0.id }), [cc.id], "the scanner plays the notes; the pad may only send controls")
         XCTAssertEqual(Set(compiled.conflicts.keys), [notes.id, bank.id, allOff.id])
@@ -170,7 +268,7 @@ final class ControllerEngineTests: XCTestCase {
         explicit.midiEndpointID = 77
         var sum = note(.circle, 38)
         sum.routing.target = .midiNote(channel: 0)
-        let compiled = try CompiledControllerLayout(.init(assignments: [explicit, sum]), source: .controller(0),
+        let compiled = try CompiledControllerLayout(.init(layers: [explicit, sum]), source: .controller(0),
                                                     sumEndpoint: 77, established: [scanner])
         XCTAssertTrue(compiled.playable.isEmpty, "the explicit sum endpoint and the sum output are one target")
     }
@@ -182,7 +280,7 @@ final class ControllerEngineTests: XCTestCase {
     }
 
     func testScaleAroundTheStickChangesNoteByPosition() throws {
-        let scale = ControllerAssignment(name: "Scale", color: .purple, element: .rightStick,
+        let scale = ControllerLayer(name: "Scale", color: .purple, element: .rightStick,
             routing: .init(target: .audioUnitNote(channel: 0, stripID: strip),
                            program: .scale(rootMIDINote: 60, lowestMIDINote: 60, highestMIDINote: 71, scale: .major,
                                            directionDegrees: 90, ascending: true, transition: .legato)))

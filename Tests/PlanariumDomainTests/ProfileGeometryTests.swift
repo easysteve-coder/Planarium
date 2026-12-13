@@ -1,7 +1,7 @@
 import XCTest
 import PlanariumDomain
-import SickPLSCore
-import SickPLSControlCore
+import PlanariumScannerCore
+import PlanariumScannerControlCore
 
 final class ProfileGeometryTests: XCTestCase {
     func testMMKRepresentativeRetainsTheWholeMeasuredSpanWithDetectionEnabled() throws {

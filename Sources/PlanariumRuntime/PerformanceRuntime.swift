@@ -11,6 +11,9 @@ import PlanariumDomain
 public final class PerformanceRuntime: @unchecked Sendable {
     private enum Command: Sendable {
         case tempoChanged
+        case timelineChanged
+        case pulseBeat(epoch: UInt64, token: UInt64)
+        case pulseEnd(epoch: UInt64, beat: Int)
         case arpeggioDeadline(UInt64)
         case monitorVisible(Bool)
         case play(PlayInput)
@@ -20,6 +23,7 @@ public final class PerformanceRuntime: @unchecked Sendable {
         case retire(UUID, @Sendable () -> Void)
         case terminate(@Sendable () -> Void)
         case barrier(@Sendable () -> Void)
+        case perform(@Sendable () -> Void)
         case beginPlan(UUID, CompiledActiveCell, @Sendable (NotePlanToken?) -> Void)
         case plan(PlannedNote, @Sendable (NotePlanResult) -> Void)
         case cancelPlans(UUID?)
@@ -27,15 +31,43 @@ public final class PerformanceRuntime: @unchecked Sendable {
         case deadline(UInt64)
         case backlog(UUID)
         case controller(ControllerInputEvent)
-        case controllerSimulation(ControllerState)
+        /// A simulated report and its acceptance time (like a device report's input time).
+        case controllerSimulation(ControllerState, Double)
         case controllerInstall(CompiledControllerLayout?)
+        case padSceneActivity(UUID, Bool)
         case controllerBacklog
-        case installSources(CompiledInstrument, CompiledControllerLayout?)
+        case installSources(CompiledInstrument, CompiledControllerLayout?, [CompiledMIDIControllerLayout], resetsPadScene: Bool)
+        case midiInstall([CompiledMIDIControllerLayout])
+        case sourcesInstall(CompiledControllerLayout?, [CompiledMIDIControllerLayout])
+        case midiSource(PlayingSourceID, MIDISourceEvent)
+        case midiBacklog(PlayingSourceID, session: UUID)
     }
     private let q = DispatchQueue(label: "de.planarium.performance", qos: .userInteractive)
     private let hostClock: HostMusicalClock
     private var tempoWake: DispatchSourceUserDataAdd?
     private var tempoWakeID: UUID?
+    private var timelineWake: DispatchSourceUserDataAdd?
+    private var timelineWakeID: UUID?
+    // Q-only beat pulse state (BEWEGUNG G3b). `pulseEpoch` voids every timer of
+    // a previous plan (stop, Panic, jump, setting/session change); `pulseToken`
+    // voids a beat timer replaced by a re-plan of the same epoch (tempo change).
+    private var pulseEpoch: UInt64 = 0
+    private var pulseToken: UInt64 = 0
+    private var pulseTimer: RuntimeCancellation?
+    private var pulseEndTimer: RuntimeCancellation?
+    private var pulsePending: BeatPulseSchedule.Beat?
+    /// The clock's timeline revision the pending beat was planned on (Codex G3b C).
+    private var pulsePendingTimeline: UInt64 = 0
+    private var pulseLastBeat: Int?
+    private var pulseActive: (beat: Int, until: Double, strength: Double, light: Bool)?
+    /// The clock was seen moving since the last reset (a tempo change announced
+    /// ahead continues on the old tempo; a start announced ahead does not).
+    private var pulseSawMoving = false
+    /// Panic or a user stop locks the pulse until the transport really starts
+    /// again (the host clock's start count moves past this value).
+    private var pulseBlockedStart: UInt64?
+    private struct PulseKey: Equatable { let session: UUID?; let setting: ControllerBeatPulse?; let awake: Bool }
+    private var pulseKey: PulseKey?
     private var arpeggios: [UUID: ArpeggioProducer] = [:]
     private var inhibitedArpeggios: Set<UUID> = []
     private var inhibitedInputs: [UUID: [ArpeggioProducer.Input]] = [:]
@@ -49,9 +81,12 @@ public final class PerformanceRuntime: @unchecked Sendable {
     private var planSources: [UUID: CompiledActiveCell] = [:]
     public let mailbox: DisplayFrameMailbox
     private var state = PlayState()
-    /// The game controller source: its own engine and note ledger on Q.
-    private var controller = ControllerEngine()
+    /// The game controller and the MIDI controller sources: each its own
+    /// engine and note ledger on Q, asked together through the registry.
+    private var sources = PlayingSourceRegistry()
     private var sleeping = false
+    /// Q-only: quit released everything; nothing asks for sensors afterwards.
+    private var terminated = false
     private var router = OutputRouter()
     private let releaseJournal = OutputReleaseJournal()
     /// Runtime publishes scene state on Main after the measured control edge.
@@ -61,6 +96,102 @@ public final class PerformanceRuntime: @unchecked Sendable {
         set { ingressLock.lock(); sceneCallback = newValue; ingressLock.unlock() }
     }
     private var sceneCallback: (@Sendable (RuntimeSceneSnapshot) -> Void)?
+    /// Device status beside the display: the color of the controller assignment
+    /// being played (nil: none), called on Q only on change. It never waits for
+    /// the screen, so the light bar follows while the app is in the background.
+    public var onControllerLight: (@Sendable (SpatialLayerColor?) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return lightCallback }
+        set { ingressLock.lock(); lightCallback = newValue; ingressLock.unlock() }
+    }
+    private var lightCallback: (@Sendable (SpatialLayerColor?) -> Void)?
+    /// A controller's tap tempo press (TAP), called on Q once per press with the
+    /// input time of its report (the runtime clock's epoch, shared by the tempo
+    /// clock), the preset session it was played in and the tap epoch; Main runs
+    /// the tap rule only while both are still current (`isCurrent`).
+    public var onTempoTap: (@Sendable (TempoTapRequest) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return tapCallback }
+        set { ingressLock.lock(); tapCallback = newValue; ingressLock.unlock() }
+    }
+    private var tapCallback: (@Sendable (TempoTapRequest) -> Void)?
+    /// Advanced on Q by Panic, a user stop, sleep, quit and a new preset session:
+    /// a tap accepted before reaches Main invalid (under `ingressLock`).
+    private var tapEpoch: UInt64 = 0
+    /// Boundaries requested but not yet applied on Q (under `ingressLock`).
+    private var pendingTapBoundaries = 0
+    /// Whether a tap is still valid (any thread): its epoch is the current one
+    /// and no stop, Panic, sleep, quit or new session is pending — a press Q
+    /// reads between the request of a boundary and its application is void too.
+    public func isCurrent(_ tap: TempoTapRequest) -> Bool {
+        ingressLock.lock(); defer { ingressLock.unlock() }
+        return tap.epoch == tapEpoch && pendingTapBoundaries == 0
+    }
+    /// A tap boundary (Codex TAP B): from its request every tap is void; the
+    /// command enqueued right behind the boundary ends the pending state on Q and
+    /// advances the epoch again, so a press read in between stays void for good.
+    private func tapBoundary(if condition: Bool = true, _ enqueueBoundary: () -> Void) {
+        guard condition else { enqueueBoundary(); return }
+        ingressLock.lock(); pendingTapBoundaries += 1; tapEpoch &+= 1; ingressLock.unlock()
+        enqueueBoundary()
+        enqueue(.perform { [weak self] in
+            guard let self else { return }
+            self.ingressLock.lock(); self.pendingTapBoundaries -= 1; self.tapEpoch &+= 1; self.ingressLock.unlock()
+        })
+    }
+    /// Advanced on Q by every boundary it applies (also those Q starts itself).
+    private func advanceTapEpoch() { ingressLock.lock(); tapEpoch &+= 1; ingressLock.unlock() }
+    /// The session last requested for install (under `ingressLock`): a new one is a tap boundary.
+    private var requestedSession: UUID?
+    private func isNewSession(_ instrument: CompiledInstrument) -> Bool {
+        ingressLock.lock(); defer { ingressLock.unlock() }
+        let new = requestedSession != nil && requestedSession != instrument.revision.session
+        requestedSession = instrument.revision.session
+        return new
+    }
+    /// Device demand beside the musical path: whether the effective pad plan
+    /// plays the tilt, called on Q only on change (BEWEGUNG G1).
+    public var onControllerMotionDemand: (@Sendable (ControllerMotionDemand) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return motionDemandCallback }
+        set { ingressLock.lock(); motionDemandCallback = newValue; ingressLock.unlock() }
+    }
+    private var motionDemandCallback: (@Sendable (ControllerMotionDemand) -> Void)?
+    /// The pad's vibration (BEWEGUNG G3): the device session it is meant for and
+    /// its strength 0…1, called on Q only on change (in steps of 1/100); 0 on
+    /// every release, stop, Panic, sleep and quit. The device applies a strength
+    /// above 0 only to that session (Codex G3a A: never to a pad that replaced it).
+    public var onControllerHaptic: (@Sendable (ControllerHapticRequest) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return hapticCallback }
+        set { ingressLock.lock(); hapticCallback = newValue; ingressLock.unlock() }
+    }
+    private var hapticCallback: (@Sendable (ControllerHapticRequest) -> Void)?
+    /// The beat pulse (G3b), called on Q only on change: vibration strength and
+    /// flash colour for one device session until a time, or `.ended`. Separate
+    /// from the layer vibration and colour, which the device keeps beneath it.
+    public var onControllerPulse: (@Sendable (ControllerPulseRequest) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return flashCallback }
+        set { ingressLock.lock(); flashCallback = newValue; ingressLock.unlock() }
+    }
+    private var flashCallback: (@Sendable (ControllerPulseRequest) -> Void)?
+    private var publishedFlash: ControllerPulseRequest?
+    /// The adaptive triggers (R2), called on Q only on change: the feel of L2
+    /// and R2 derived from the effective plan for one device session, off on
+    /// sleep, quit and without a pad. After Panic or a user stop a trigger stays
+    /// off until a later report shows it released (`triggerLocks`).
+    public var onControllerTriggers: (@Sendable (ControllerTriggerRequest) -> Void)? {
+        get { ingressLock.lock(); defer { ingressLock.unlock() }; return triggerCallback }
+        set { ingressLock.lock(); triggerCallback = newValue; ingressLock.unlock() }
+    }
+    private var triggerCallback: (@Sendable (ControllerTriggerRequest) -> Void)?
+    private var publishedTriggers: ControllerTriggerRequest?
+    /// Q-only: triggers kept off since Panic or a user stop until released.
+    private var triggerLocks: Set<ControllerElement> = []
+    /// A trigger at or below this travel counts as released.
+    static let triggerReleased = 0.02
+    /// Q-only: the last request handed to `onControllerHaptic`.
+    private var publishedHaptic: ControllerHapticRequest?
+    /// Q-only: the last demand handed to `onControllerMotionDemand`.
+    private var publishedMotionDemand: ControllerMotionDemand?
+    /// Q-only: the last color handed to `onControllerLight`.
+    private var publishedLight: SpatialLayerColor??
     public var unconfirmedNoteOffs: [UnconfirmedNoteOff] { releaseJournal.snapshot() }
     private var timer: RuntimeCancellation?
     private var scheduledDeadline: Double?
@@ -75,6 +206,14 @@ public final class PerformanceRuntime: @unchecked Sendable {
     private var controllerOverloaded = false
     /// About two seconds of DualSense reports; far beyond normal Q latency.
     static let controllerBacklogLimit = 512
+    /// Ingress-locked: queued byte packets per MIDI source AND input session,
+    /// and their overload latch. Bytes of an old or foreign session never
+    /// count against, refuse or release the current one (Codex 2c).
+    private struct MIDIIngress: Hashable { let source: PlayingSourceID; let session: UUID }
+    private var queuedMIDIPackets: [MIDIIngress: Int] = [:]
+    private var midiOverloaded: Set<MIDIIngress> = []
+    /// Far beyond what a pedal board or keyboard sends within Q latency.
+    static let midiBacklogLimit = 1_024
     private var ingressSessionID: UUID?
     private let profileCapacity: Int
     /// PLS streams in both 90- and 361-point modes are measured at 25 Hz.
@@ -109,10 +248,16 @@ public final class PerformanceRuntime: @unchecked Sendable {
         wake.setEventHandler { [weak self] in self?.process(.tempoChanged) }
         wake.activate(); tempoWake = wake
         tempoWakeID = hostClock.addTempoWake(wake)
+        let timeline = DispatchSource.makeUserDataAddSource(queue: q)
+        timeline.setEventHandler { [weak self] in self?.process(.timelineChanged) }
+        timeline.activate(); timelineWake = timeline
+        timelineWakeID = hostClock.addTimelineWake(timeline)
     }
     deinit {
         if let id = tempoWakeID { hostClock.removeTempoWake(id) }
-        tempoWake?.cancel(); timer?.cancel(); noteTimer?.cancel(); arpeggioTimer?.cancel()
+        if let id = timelineWakeID { hostClock.removeTimelineWake(id) }
+        tempoWake?.cancel(); timelineWake?.cancel(); timer?.cancel(); noteTimer?.cancel(); arpeggioTimer?.cancel()
+        pulseTimer?.cancel(); pulseEndTimer?.cancel()
     }
     /// The producer callback runs on Q and must never wait for Main.
     public func beginNotePlan(owner: UUID, source: CompiledActiveCell, ready: @escaping @Sendable (NotePlanToken?) -> Void) {
@@ -158,23 +303,28 @@ public final class PerformanceRuntime: @unchecked Sendable {
         commandHead = 0; queuedProfiles = 0
         if enqueueRelease { commands.append(.backlog(session)) }
     }
-    public func install(_ instrument: CompiledInstrument) { enqueue(.play(.install(instrument))) }
-    /// Scanner instrument and controller plan as ONE ownership change.
-    public func install(_ instrument: CompiledInstrument, controller layout: CompiledControllerLayout?) {
-        enqueue(.installSources(instrument, layout))
+    public func install(_ instrument: CompiledInstrument) { tapBoundary(if: isNewSession(instrument)) { enqueue(.play(.install(instrument))) } }
+    /// Scanner instrument, controller plan and MIDI source plans (document
+    /// order) as ONE ownership change.
+    /// `resetsPadScene`: a full document replacement (preset load) — the pad
+    /// starts from the new document's mute state before its plan installs.
+    public func install(_ instrument: CompiledInstrument, controller layout: CompiledControllerLayout?,
+                        midi: [CompiledMIDIControllerLayout] = [], resetsPadScene: Bool = false) {
+        tapBoundary(if: isNewSession(instrument)) { enqueue(.installSources(instrument, layout, midi, resetsPadScene: resetsPadScene)) }
     }
     public func sessionBegan(_ id: UUID) { enqueue(.play(.sessionBegan(id))) }
     public func sessionEnded(_ id: UUID, reason: InputSessionEndReason = .userRequested) { enqueue(.play(.sessionEnded(id, reason: reason))) }
     public func audition(_ point: MetricScanPoint?) { enqueue(.play(.audition(point, time: clock.now))) }
-    public func panic() { enqueue(.panic(clock.now)) }
+    public func panic() { tapBoundary { enqueue(.panic(clock.now)) } }
     public func releaseAudioForConfigurationChange() { enqueue(.play(.audioConfigurationChanged)) }
     public func releaseAudioChannel(_ id: UUID) { enqueue(.play(.releaseAudioChannel(id))) }
-    public func stop() { enqueue(.play(.stop)) }
+    public func stop() { tapBoundary { enqueue(.play(.stop)) } }
     public func selectScene(_ id: UUID) { enqueue(.play(.selectScene(id))) }
-    public func sleep() { enqueue(.play(.sleep)) }
+    public func sleep() { tapBoundary { enqueue(.play(.sleep)) } }
     public func wake() { enqueue(.play(.wake)) }
-    public func terminate(ack: @escaping @Sendable () -> Void) { enqueue(.terminate(ack)) }
+    public func terminate(ack: @escaping @Sendable () -> Void) { tapBoundary { enqueue(.terminate(ack)) } }
     public func acknowledge(_ ack: @escaping @Sendable () -> Void) { enqueue(.barrier(ack)) }
+    public func perform(_ work: @escaping @Sendable () -> Void) { enqueue(.perform(work)) }
     public func attach(_ port: OutputPort) { enqueue(.attach(port)) }
     public func retire(_ id: UUID, ack: @escaping @Sendable () -> Void) { enqueue(.retire(id, ack)) }
     public func detectionChanged(_ instrument: CompiledInstrument) { enqueue(.play(.detectionChanged(instrument))) }
@@ -182,9 +332,22 @@ public final class PerformanceRuntime: @unchecked Sendable {
     /// Reports of the game controller source, in their own order.
     public func controller(_ event: ControllerInputEvent) { enqueue(.controller(event)) }
     /// The on-screen controller; merged on top of the measured device state.
-    public func simulateController(_ state: ControllerState) { enqueue(.controllerSimulation(state)) }
+    public func simulateController(_ state: ControllerState) { enqueue(.controllerSimulation(state, clock.now)) }
+    /// Mute or unmute one pad layer inside the running scene only (its document
+    /// bit already says so); Q applies it to its current scene membership.
+    public func setPadSceneActivity(_ layerID: UUID, active: Bool) { enqueue(.padSceneActivity(layerID, active)) }
     /// A compiled controller layout (or nil). Unchanged assignments keep sounding.
     public func installController(_ layout: CompiledControllerLayout?) { enqueue(.controllerInstall(layout)) }
+    /// MIDI controller source plans in document order; a missing source ends.
+    public func installMIDISources(_ layouts: [CompiledMIDIControllerLayout]) { enqueue(.midiInstall(layouts)) }
+    /// Pad and MIDI source plans together, without a new scanner plan.
+    public func installSources(controller layout: CompiledControllerLayout?, midi: [CompiledMIDIControllerLayout]) {
+        enqueue(.sourcesInstall(layout, midi))
+    }
+    /// Input of one MIDI controller source, in its own order. A session's
+    /// begin and end are never refused; bytes beyond the backlog are, and ONE
+    /// source-local overload release follows.
+    public func midiSource(_ id: PlayingSourceID, _ event: MIDISourceEvent) { enqueue(.midiSource(id, event)) }
 
     private func enqueue(_ command: Command) {
         ingressLock.lock()
@@ -218,6 +381,17 @@ public final class PerformanceRuntime: @unchecked Sendable {
                 return
             }
             queuedControllerReports += 1
+        case .midiSource(let id, .bytes(let session, _, _)):
+            let key = MIDIIngress(source: id, session: session)
+            if midiOverloaded.contains(key) { overflows &+= 1; ingressLock.unlock(); return }
+            if queuedMIDIPackets[key, default: 0] >= Self.midiBacklogLimit {
+                midiOverloaded.insert(key); overflows &+= 1
+                commands.append(.midiBacklog(id, session: session))
+                startDrainLocked()
+                ingressLock.unlock()
+                return
+            }
+            queuedMIDIPackets[key, default: 0] += 1
         default: break
         }
         commands.append(command)
@@ -248,6 +422,11 @@ public final class PerformanceRuntime: @unchecked Sendable {
             switch command {
             case .controller(.state), .controllerSimulation: queuedControllerReports -= 1
             case .controllerBacklog: controllerOverloaded = false
+            case .midiSource(let id, .bytes(let session, _, _)):
+                let key = MIDIIngress(source: id, session: session)
+                queuedMIDIPackets[key, default: 1] -= 1
+                if queuedMIDIPackets[key] == 0 { queuedMIDIPackets[key] = nil }
+            case .midiBacklog(let id, let session): midiOverloaded.remove(MIDIIngress(source: id, session: session))
             default: break
             }
             ingressLock.unlock()
@@ -309,6 +488,15 @@ public final class PerformanceRuntime: @unchecked Sendable {
             }
         case .tempoChanged:
             updateArpeggios()
+            planPulse(keepingLate: true)
+        case .timelineChanged:
+            resetPulse(); publish()
+        case let .pulseBeat(epoch, token):
+            firePulse(epoch: epoch, token: token)
+        case let .pulseEnd(epoch, beat):
+            guard epoch == pulseEpoch, pulseActive?.beat == beat else { return }
+            pulseActive = nil; pulseEndTimer = nil
+            publish()
         case .arpeggioDeadline(let generation):
             guard generation == arpeggioGeneration else { return }
             updateArpeggios()
@@ -335,16 +523,18 @@ public final class PerformanceRuntime: @unchecked Sendable {
             apply(.portsChanged, retiredPort: receipt)
             DispatchQueue.main.async(execute: ack) // RETIRE: ack-after-off
         case .terminate(let ack):
+            terminated = true
             apply(.terminate)
             DispatchQueue.main.async(execute: ack)
         case .barrier(let ack): DispatchQueue.main.async(execute: ack)
+        case .perform(let work): work()
         case .deadline(let generation):
             guard generation == timerGeneration else { return }
             timer?.cancel()
             timer = nil
             scheduledDeadline = nil
             let now = clock.now
-            routeController(controller.advance(to: now))
+            routeController(sources.advance(to: now))
             apply(.timeAdvanced(now))
         case .backlog(let session):
             // An obsolete session cannot release a newer session. Overflow
@@ -354,23 +544,46 @@ public final class PerformanceRuntime: @unchecked Sendable {
         case .controller(let event):
             guard !sleeping || !Self.isMusicalReport(event) else { return }
             let began = clock.now
-            applyController(controller.apply(event))
+            // Only a report the pad engine takes (its session, a newer sequence)
+            // may free a locked trigger; an old or foreign one never (Codex R2 A).
+            var accepted = false
+            if case let .state(id, sequence, _, _) = event { accepted = id == sources.pad.session && sequence > sources.pad.lastSequence }
+            applyController(sources.apply(event))
+            if case let .state(_, _, _, reported) = event, accepted, !triggerLocks.isEmpty {
+                // Only a report after the lock can free a trigger: the finger let go.
+                triggerLocks = triggerLocks.filter { (reported.values[$0] ?? 0) > Self.triggerReleased }
+                publish()
+            }
             if case let .state(session, _, received, _) = event {
                 timings.recordControllerReport(session: session, received: received, began: began, completed: clock.now)
             }
-        case .controllerSimulation(let simulated):
+        case let .controllerSimulation(simulated, time):
             guard !sleeping else { return }
-            applyController(controller.simulate(simulated, at: clock.now))
+            applyController(sources.simulate(simulated, at: time))
         case .controllerInstall(let layout):
-            applyController(controller.install(layout, at: clock.now))
+            applyController(sources.installPad(layout, at: clock.now))
+        case let .padSceneActivity(id, active):
+            applyController(sources.setPadSceneActivity(id, active: active, at: clock.now))
         case .controllerBacklog:
-            applyController(controller.overload())
-        case let .installSources(instrument, layout):
-            // One command: the pad's old ownership is released (at its old
-            // targets) BEFORE the new scanner plan applies, and the new pad plan
-            // is the one compiled against it. No report of either source can
-            // run between them.
-            apply(.install(instrument), leading: controller.install(layout, at: clock.now))
+            applyController(sources.overloadPad())
+        case .midiInstall(let layouts):
+            applyController(sources.installMIDI(layouts, at: clock.now))
+        case let .sourcesInstall(layout, midi):
+            applyController(sources.install(pad: layout, midi: midi, at: clock.now))
+        case let .midiSource(id, event):
+            // Asleep, MIDI plays nothing; its session still begins and ends.
+            if case .bytes = event, sleeping { return }
+            applyController(sources.midi(id, event))
+        case let .midiBacklog(id, session):
+            applyController(sources.overloadMIDI(id, session: session))
+        case let .installSources(instrument, layout, midi, resetsPadScene):
+            // One command: the sources' old ownership is released (at their old
+            // targets) BEFORE the new scanner plan applies, and the new source
+            // plans are the ones compiled against it. No report of any source
+            // can run between them.
+            // A new preset session starts from its document's mute state.
+            if resetsPadScene || state.instrument?.revision.session != instrument.revision.session { sources.resetPadScene() }
+            apply(.install(instrument), leading: sources.install(pad: layout, midi: midi, at: clock.now))
         }
     }
     /// `scannerOnly`: a scanner-local stop (input backlog) leaves the controller source alone.
@@ -382,17 +595,26 @@ public final class PerformanceRuntime: @unchecked Sendable {
         // anything of the new scanner plan.
         var controllerEvents: [MusicEvent] = leading
         switch input {
-        case .panic: controllerEvents += controller.panic()
-        case .stop where !scannerOnly, .sleep, .terminate: controllerEvents += controller.stop()
+        case .panic: controllerEvents += sources.panic(); advanceTapEpoch(); blockPulse(); triggerLocks = [.l2, .r2]
+        case .stop where !scannerOnly, .sleep, .terminate:
+            controllerEvents += sources.stop(); advanceTapEpoch()
+            if case .stop = input { blockPulse(); triggerLocks = [.l2, .r2] }
         case .install(let replacement) where state.instrument != nil && state.instrument?.revision.session != replacement.revision.session:
-            controllerEvents += controller.stop()
+            controllerEvents += sources.stop(); advanceTapEpoch()
+            sources.resetPadScene()
+            resetPulse() // a new preset ends the old pulse, also with the same setting (Codex G3b F)
+            controllerEvents += sources.setAuditionTarget(replacement.reservedStrips.sorted { $0.uuidString < $1.uuidString }.first)
+        // R4b: the audition keyboard plays the strip the installed plan reserves;
+        // a changed reservation ends its notes at the old target first.
+        case .install(let replacement):
+            controllerEvents += sources.setAuditionTarget(replacement.reservedStrips.sorted { $0.uuidString < $1.uuidString }.first)
         // An Audio Unit release reaches every source's ledger; MIDI notes stay.
-        case .releaseAudioChannel(let id): controllerEvents += controller.releaseAudio(stripID: id)
-        case .audioConfigurationChanged: controllerEvents += controller.releaseAudio(stripID: nil)
+        case .releaseAudioChannel(let id): controllerEvents += sources.releaseAudio(stripID: id)
+        case .audioConfigurationChanged: controllerEvents += sources.releaseAudio(stripID: nil)
         default: break
         }
         // Arpeggios belong to the source that owns their strip's notes.
-        let padStrips = controller.ownedNoteStrips
+        let padStrips = sources.ownedNoteStrips
         let spared = scannerOnly || Self.isScannerLocal(input) ? controllerControlChannels : []
         switch input {
         case .stop where scannerOnly:
@@ -411,6 +633,13 @@ public final class PerformanceRuntime: @unchecked Sendable {
                     }
                 }
                 cancelAllNotePlans()
+            }
+            // R4: a strip that changes hands between the audition keyboard and
+            // the other sources ends its arpeggio and its note plans; no other strip.
+            if let old = state.instrument, old.revision.session == replacement.revision.session {
+                for strip in old.reservedStrips.symmetricDifference(replacement.reservedStrips) {
+                    cancelArpeggios(stripID: strip); cancelAudioNotePlans(stripID: strip)
+                }
             }
         case .audioConfigurationChanged:
             cancelArpeggios(); cancelAudioNotePlans()
@@ -457,6 +686,12 @@ public final class PerformanceRuntime: @unchecked Sendable {
                     for strip in old.channels where replacement.channels.first(where: { $0.id == strip.id })?.instrument?.identity != strip.instrument?.identity || !replacement.channels.contains(where: { $0.id == strip.id }) {
                         router.releaseControllers(destination: .audioUnit(stripID: strip.id))
                     }
+                    // R4: the standard controls of a strip changing hands (CC64,
+                    // CC1, pressure, bend) return to rest there only, before the
+                    // new owner's first note (Codex R4a C).
+                    for strip in old.reservedStrips.symmetricDifference(replacement.reservedStrips) {
+                        router.neutralizeStandardControls(destination: .audioUnit(stripID: strip))
+                    }
                 }
             }
         default: break
@@ -475,6 +710,15 @@ public final class PerformanceRuntime: @unchecked Sendable {
             inhibitedArpeggios.formIntersection(live); failedArpeggios.formIntersection(live)
             inhibitedInputs = inhibitedInputs.filter { live.contains($0.key) }
         default: break
+        }
+        // A scene switch on Q (Q/dwell, scene button of any source, UI) takes
+        // the pad along in the same step: its releases go before any new
+        // note. A scene without a pad part leaves the pad as it is.
+        // Only a real recall (`activateScene`'s `.sceneChanged`), never an
+        // install that merely advances the scene generation.
+        for case let .sceneChanged(id?) in next.1 {
+            guard let stored = state.instrument?.scenes.first(where: { $0.id == id }) else { continue }
+            controllerEvents += sources.selectPadScene(stored.activeControllerLayerIDs, at: clock.now)
         }
         for (owner, source) in planSources where !sourceIsActive(source) {
             router.cancelNotePlans(owner: owner, now: noteClock.now)
@@ -503,11 +747,11 @@ public final class PerformanceRuntime: @unchecked Sendable {
         publish(retiredPort: retiredPort)
         return routedAt
     }
-    /// Both sources' sounding notes: the router reconciles every port against
-    /// the whole set, so one source never turns the other's notes off.
-    private var allSoundingEvents: [MusicEvent] { state.soundingEvents + controller.soundingEvents }
+    /// Every source's sounding notes: the router reconciles every port against
+    /// the whole set, so one source never turns another's notes off.
+    private var allSoundingEvents: [MusicEvent] { state.soundingEvents + sources.soundingEvents }
     private var controllerControlChannels: Set<OutputChannelKey> {
-        Set(controller.ownedControlChannels.map { OutputChannelKey(destination: $0.destination, channel: $0.channel) })
+        Set(sources.ownedControlChannels.map { OutputChannelKey(destination: $0.destination, channel: $0.channel) })
     }
     private static func isScannerLocal(_ input: PlayInput) -> Bool {
         switch input {
@@ -527,6 +771,13 @@ public final class PerformanceRuntime: @unchecked Sendable {
     }
     private func applyController(_ events: [MusicEvent]) {
         routeController(events)
+        // A scene button's press switches on this queue, after its own releases.
+        for action in sources.takeSceneRequests() { apply(.sceneAction(action)) }
+        let taps = sources.takeTapRequests()
+        if !taps.isEmpty, let session = state.instrument?.revision.session {
+            ingressLock.lock(); let tap = tapCallback, epoch = tapEpoch; ingressLock.unlock()
+            for time in taps { tap?(TempoTapRequest(time: time, session: session, epoch: epoch)) }
+        }
         updateArpeggios()
         scheduleNextDeadline()
         publish()
@@ -574,7 +825,9 @@ public final class PerformanceRuntime: @unchecked Sendable {
             let active = strip.midiEffects.filter { !$0.bypassed }
             guard let stage = active.firstIndex(where: { $0.kind == .arpeggiator }) else { continue }
             guard router.hasSampleBoundary(stripID: strip.id) else { continue }
-            let effect = state.arpeggiatorModulation.applying(to: active[stage].arpeggiator, stripID: strip.id, slotID: active[stage].id)
+            // Scanner and pad never control one strip together (exclusive controls).
+            let scanned = state.arpeggiatorModulation.applying(to: active[stage].arpeggiator, stripID: strip.id, slotID: active[stage].id)
+            let effect = ArpeggiatorModulationState.applying(sources.arpeggiatorValues, to: scanned, stripID: strip.id, slotID: active[stage].id)
             let inputs: [ArpeggioProducer.Input] = allSoundingEvents.compactMap {
                 guard case let .noteOn(.audioUnit(id), channel, note) = $0, id == strip.id else { return nil }
                 return .init(channel: channel, note: note)
@@ -674,7 +927,7 @@ public final class PerformanceRuntime: @unchecked Sendable {
         }
     }
     private func scheduleNextDeadline() {
-        let next = [state.nextDeadline, controller.nextDeadline].compactMap { $0 }.min()
+        let next = [state.nextDeadline, sources.nextDeadline].compactMap { $0 }.min()
         guard next != scheduledDeadline else { return }
         timer?.cancel()
         timer = nil
@@ -686,18 +939,148 @@ public final class PerformanceRuntime: @unchecked Sendable {
             self?.enqueue(.deadline(generation))
         }
     }
+    // MARK: Beat pulse (BEWEGUNG G3b)
+
+    /// The pulse setting while it may pulse at all: a connected pad, awake, not
+    /// locked out by Panic or a user stop since the last real transport start.
+    private var pulseSetting: ControllerBeatPulse? {
+        guard !sleeping, !terminated, sources.pad.session != nil,
+              let setting = sources.pad.layout?.layout.beatPulse, setting.isValid else { return nil }
+        if let blocked = pulseBlockedStart {
+            guard blocked != hostClock.startCount else { return nil }
+            pulseBlockedStart = nil
+        }
+        return setting
+    }
+    private func blockPulse() {
+        pulseBlockedStart = hostClock.startCount
+        resetPulse()
+    }
+    /// Voids the running plan, its pulse and every queued timer, then plans afresh.
+    private func resetPulse() {
+        pulseEpoch &+= 1
+        pulseTimer?.cancel(); pulseTimer = nil; pulsePending = nil
+        pulseEndTimer?.cancel(); pulseEndTimer = nil
+        pulseActive = nil; pulseLastBeat = nil; pulseSawMoving = false
+        planPulse()
+    }
+    /// Plans the next beat in the current epoch (a tempo change keeps the pulse
+    /// that runs and the beats already played). `keepingLate`: a re-plan beside
+    /// a due timer keeps a beat whose pulse still has time left (Codex G3b D).
+    private func planPulse(keepingLate: Bool = false) {
+        guard let setting = pulseSetting else {
+            pulseTimer?.cancel(); pulseTimer = nil; pulsePending = nil; pulseToken &+= 1
+            return
+        }
+        let (snapshot, timeline) = hostClock.timelineSnapshot, now = clock.now
+        var beat = BeatPulseSchedule.next(snapshot, pulse: setting, notBefore: now, after: pulseLastBeat, continuing: pulseSawMoving)
+        // Only the beat already pending on this timeline keeps its late rest;
+        // no earlier beat that was never due comes back (Codex G3b D).
+        if keepingLate, let pending = pulsePending, pulseTimer != nil, pulsePendingTimeline == timeline,
+           let rescued = BeatPulseSchedule.next(snapshot, pulse: setting, notBefore: now - BeatPulseSchedule.duration + BeatPulseSchedule.minimumRest,
+                                                after: pending.index - 1, continuing: pulseSawMoving),
+           rescued.index == pending.index { beat = rescued }
+        if snapshot.moving != 0 && now >= snapshot.seconds { pulseSawMoving = true }
+        // An ordinary tempo wake that leaves the next beat where it is changes nothing.
+        if let beat, let pending = pulsePending, pulseTimer != nil, pending.index == beat.index, pulsePendingTimeline == timeline,
+           abs(pending.deadline - beat.deadline) < 0.001, pending.strength == beat.strength { return }
+        pulseTimer?.cancel(); pulseTimer = nil; pulseToken &+= 1
+        pulsePending = beat; pulsePendingTimeline = timeline
+        guard let beat else { return }
+        let epoch = pulseEpoch, token = pulseToken
+        pulseTimer = clock.schedule(at: beat.deadline, on: q) { [weak self] in self?.process(.pulseBeat(epoch: epoch, token: token)) }
+    }
+    private func firePulse(epoch: UInt64, token: UInt64) {
+        guard epoch == pulseEpoch, token == pulseToken, let beat = pulsePending else { return }
+        pulseTimer = nil; pulsePending = nil
+        // A jump, stop or restart published before its wake reached Q: the old
+        // phase never pulses (the wake re-plans).
+        let (snapshot, timeline) = hostClock.timelineSnapshot
+        guard let setting = pulseSetting, snapshot.moving != 0, timeline == pulsePendingTimeline else { return }
+        let now = clock.now, end = beat.deadline + BeatPulseSchedule.duration
+        pulseLastBeat = beat.index
+        // Late on Q: only the rest of the 60 ms, and none when too little is left.
+        if end - now >= BeatPulseSchedule.minimumRest {
+            pulseActive = (beat.index, end, beat.strength, setting.light)
+            pulseEndTimer?.cancel()
+            let index = beat.index
+            pulseEndTimer = clock.schedule(at: end, on: q) { [weak self] in self?.process(.pulseEnd(epoch: epoch, beat: index)) }
+        }
+        planPulse()
+        publish()
+    }
+    /// A changed pad session, pulse setting or wakefulness starts the pulse afresh.
+    private func refreshPulseKey() {
+        let key = PulseKey(session: sources.pad.session, setting: sources.pad.layout?.layout.beatPulse, awake: !sleeping && !terminated)
+        guard key != pulseKey else { return }
+        pulseKey = key
+        resetPulse()
+    }
+
     private func publish(retiredPort: OutputPortDisplay? = nil) {
+        refreshPulseKey()
         ingressLock.lock()
         processed = state.processedProfileCount
         let dropped = discarded
         let overflowCount = overflows
+        let light = lightCallback
+        let motionDemand = motionDemandCallback
+        let haptic = hapticCallback
+        let flash = flashCallback
+        let triggers = triggerCallback
         ingressLock.unlock()
+        let color = sources.pad.playingColor
+        if let light, publishedLight != .some(color) {
+            publishedLight = .some(color)
+            light(color)
+        }
+        // Sleep and quit end the demand (a wake starts afresh from the pad as held);
+        // a user stop releases the tilt like a stick and the next sample plays on.
+        let demand = sleeping || terminated ? ControllerMotionDemand.none : sources.pad.motionDemand
+        if let motionDemand, publishedMotionDemand != demand {
+            publishedMotionDemand = demand
+            motionDemand(demand)
+        }
+        // The motor follows the playing vibration layers; asleep or quit it is still.
+        let session = sources.pad.session
+        let strength = sleeping || terminated || session == nil ? 0 : (sources.pad.hapticLevel * 100).rounded() / 100
+        let request = ControllerHapticRequest(session: strength > 0 ? session : nil, strength: strength)
+        if let haptic, publishedHaptic != request {
+            publishedHaptic = request
+            haptic(request)
+        }
+        // The beat pulse goes with its end time; the device mixes it over the
+        // layer vibration and ends it there by itself (Codex G3b E).
+        let pulseRequest: ControllerPulseRequest
+        if let pulse = pulseActive, let session {
+            pulseRequest = .init(session: session, strength: pulse.strength,
+                                 color: pulse.light ? BeatPulseSchedule.flash(over: color) : nil, until: pulse.until)
+        } else {
+            pulseRequest = .ended
+        }
+        if let flash, publishedFlash != pulseRequest {
+            publishedFlash = pulseRequest
+            flash(pulseRequest)
+        }
+        let triggerRequest: ControllerTriggerRequest
+        if sleeping || terminated || session == nil {
+            triggerRequest = .off
+        } else {
+            func feel(_ element: ControllerElement) -> ControllerTriggerFeel {
+                triggerLocks.contains(element) ? .off : ControllerTriggerFeel.of(element, in: sources.pad.layout)
+            }
+            triggerRequest = .init(session: session, l2: feel(.l2), r2: feel(.r2))
+        }
+        if let triggers, publishedTriggers != triggerRequest {
+            publishedTriggers = triggerRequest
+            triggers(triggerRequest)
+        }
         let monitor = router.monitorSnapshots
         mailbox.write(.init(arpeggiatorModulation: state.arpeggiatorModulation, profile: state.displayProfile, contour: state.roomContour, selection: state.selection,
                             revision: state.instrument?.revision, scene: state.sceneSnapshot, sessionID: state.sessionID,
                             processedProfiles: state.processedProfileCount,
                             discardedProfiles: dropped, overflowProfiles: overflowCount, soundingNoteOwners: state.soundingNoteOwners, outputMonitor: monitor, heldCells: state.heldCells, ports: router.display, retiredPort: retiredPort,
-                            partitionOwners: state.instrument?.partitionOwner ?? [:], controller: controller.display))
+                            partitionOwners: state.instrument?.partitionOwner ?? [:], controller: sources.pad.display))
     }
 }
 
@@ -736,3 +1119,22 @@ public enum PerformanceRuntimeFactory {
 
 /// The runtime is the one host every sound module binds its ports to.
 extension PerformanceRuntime: OutputPortHost {}
+
+/// One tap tempo press of a controller (TAP), handed from Q to Main.
+public struct TempoTapRequest: Equatable, Sendable {
+    /// The input time of the report that carried the press (runtime clock epoch).
+    public let time: Double
+    /// The preset session the press was played in.
+    public let session: UUID
+    /// The runtime's tap epoch at acceptance (see `PerformanceRuntime.isCurrent`).
+    public let epoch: UInt64
+    public init(time: Double, session: UUID, epoch: UInt64) { self.time = time; self.session = session; self.epoch = epoch }
+}
+
+/// The pad's vibration as Q wants it (BEWEGUNG G3): `strength` 0…1 for the
+/// device session `session` (nil exactly when the strength is 0).
+public struct ControllerHapticRequest: Equatable, Sendable {
+    public let session: UUID?
+    public let strength: Double
+    public init(session: UUID?, strength: Double) { self.session = session; self.strength = strength }
+}

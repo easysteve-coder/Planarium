@@ -39,7 +39,7 @@ public enum ControllerAssistant: String, CaseIterable, Sendable {
         }
     }
 
-    public func assignments(output: ControllerAssistantOutput, rootMIDINote: Int = 60) -> [ControllerAssignment] {
+    public func assignments(output: ControllerAssistantOutput, rootMIDINote: Int = 60) -> [ControllerLayer] {
         let palette = SpatialLayerColor.palette
         func color(_ index: Int) -> SpatialLayerColor { palette[index % palette.count] }
         switch self {
@@ -78,13 +78,14 @@ public enum ControllerAssistant: String, CaseIterable, Sendable {
         }
     }
 
-    /// The layout with this assistant's assignments in place of the ones on
-    /// the same elements.
-    public func applied(to layout: ControllerLayout, output: ControllerAssistantOutput, rootMIDINote: Int = 60) -> ControllerLayout {
-        let added = assignments(output: output, rootMIDINote: rootMIDINote)
+    /// The layout with this assistant's layers in place of the ones on the
+    /// same elements. A component that carries a locked layer is left alone.
+    public func applied(to layout: ControllerDocument, output: ControllerAssistantOutput, rootMIDINote: Int = 60) -> ControllerDocument {
+        let lockedElements = Set(layout.layers.filter(\.isLocked).map(\.element))
+        let added = assignments(output: output, rootMIDINote: rootMIDINote).filter { !lockedElements.contains($0.element) }
         let used = Set(added.map(\.element))
         var next = layout
-        next.assignments = layout.assignments.filter { !used.contains($0.element) } + added
+        next.layers = layout.layers.filter { !used.contains($0.element) } + added
         return next
     }
 }

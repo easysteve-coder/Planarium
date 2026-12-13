@@ -11,7 +11,7 @@ final class VortragPresetTests: XCTestCase {
         Set(radii.flatMap { r in sectors.map { PolarDeviceLattice(ring: r, sector: $0)! } })
     }
     func testGenerateLoadAndAuditionOwnerPreset() throws {
-        let reading = try PresetDocumentReader.read(Data(contentsOf: root.appendingPathComponent("Sources/PlanariumPresets/Resources/Harmony 30 Mode Wheel.sickpreset.json"))).get()
+        let reading = try PresetDocumentReader.read(Data(contentsOf: root.appendingPathComponent("Sources/PlanariumPresets/Resources/Harmony 30 Mode Wheel.planarium.json"))).get()
         let original = InstrumentPresetV6(name: reading.name, document: try reading.replacing(FactoryPresetDocument.empty()))
         var doc = original.document
         let drum = InstrumentChannel(instrument: .init(identity: .init(componentType: 0x61756d75, componentSubType: 0x44736d70, componentManufacturer: 0x446c6479)), id: UUID(uuidString: "A0000000-0000-0000-0000-000000000003")!, name: "Drums", color: .blue)

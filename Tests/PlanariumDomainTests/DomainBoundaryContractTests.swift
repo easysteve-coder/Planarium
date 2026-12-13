@@ -5,12 +5,12 @@ final class DomainBoundaryContractTests: XCTestCase {
     private var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
     func testDomainHasOnlyPureDeviceDependencies() throws {
         let manifest = try String(contentsOf: root.appendingPathComponent("Package.swift"))
-        XCTAssertTrue(manifest.contains(".target(name: \"PlanariumDomain\", dependencies: [\"PLSDeviceValues\", \"PlanariumControllerCore\", \"PlanariumMusicCore\", \"SickPLSCore\"])"))
+        XCTAssertTrue(manifest.contains(".target(name: \"PlanariumDomain\", dependencies: [\"PlanariumScannerValues\", \"PlanariumControllerCore\", \"PlanariumMusicCore\", \"PlanariumScannerCore\"])"))
         XCTAssertTrue(manifest.contains(".target(name: \"PlanariumMusicCore\"),"), "the music core has no dependency")
         let directory = root.appendingPathComponent("Sources/PlanariumDomain")
         for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where url.pathExtension == "swift" {
             let text = try String(contentsOf: url)
-            XCTAssertFalse(text.contains("import SickPLSControlCore"), url.lastPathComponent)
+            XCTAssertFalse(text.contains("import PlanariumScannerControlCore"), url.lastPathComponent)
             XCTAssertFalse(text.contains("ControlValuePredictorConfiguration"), url.lastPathComponent)
             XCTAssertFalse(text.contains("ZoneRole"), url.lastPathComponent)
         }
@@ -27,7 +27,7 @@ final class DomainBoundaryContractTests: XCTestCase {
                                             "PlanariumObjCCatch", "AVFoundation", "AppKit", "AudioToolbox", "CoreAudio", "CoreAudioKit"]),
             "PlanariumMIDI": system.union(["PlanariumMusicCore", "PlanariumSoundCore", "CoreMIDI"]),
             "PlanariumControllerCore": ["Foundation", "PlanariumMusicCore"],
-            "PlanariumControllerInput": ["Foundation", "GameController", "PlanariumControllerCore", "PlanariumMusicCore"],
+            "PlanariumControllerInput": ["Foundation", "GameController", "CoreHaptics", "PlanariumControllerCore", "PlanariumMusicCore"],
         ]
         for (module, names) in allowed {
             let directory = root.appendingPathComponent("Sources/\(module)")
@@ -46,7 +46,7 @@ final class DomainBoundaryContractTests: XCTestCase {
         }
     }
     func testRetiredPathsHaveNoDeclarations() throws {
-        for path in ["PlanariumDomain/V2SpatialRuntime.swift", "SickPLSMonitor/ScanFieldView.swift", "SickPLSMonitor/SpatialCellActiveStatusRow.swift", "SickPLSMonitor/PolarScanView.swift", "SickPLSMonitor/ZoneOverlayView.swift", "SickPLSMonitor/ZoneHandlesView.swift", "SickPLSMonitor/LearnDraftCardView.swift", "SickPLSMonitor/LearnCandidatePreviewView.swift", "SickPLSMonitor/LearnDraftNoticeBarView.swift", "SickPLSMonitor/ZoneLearningSectionView.swift"] {
+        for path in ["PlanariumDomain/V2SpatialRuntime.swift", "Planarium/ScanFieldView.swift", "Planarium/SpatialCellActiveStatusRow.swift", "Planarium/PolarScanView.swift", "Planarium/ZoneOverlayView.swift", "Planarium/ZoneHandlesView.swift", "Planarium/LearnDraftCardView.swift", "Planarium/LearnCandidatePreviewView.swift", "Planarium/LearnDraftNoticeBarView.swift", "Planarium/ZoneLearningSectionView.swift"] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/" + path).path), path)
         }
         let pipeline = try String(contentsOf: root.appendingPathComponent("Sources/PlanariumDomain/SpatialDetectionPipeline.swift"))
@@ -54,7 +54,7 @@ final class DomainBoundaryContractTests: XCTestCase {
         let hysteresis = try String(contentsOf: root.appendingPathComponent("Sources/PlanariumDomain/SpatialHysteresis.swift"))
         XCTAssertFalse(hysteresis.contains("SpatialActiveCellSelector"))
         XCTAssertFalse(hysteresis.contains("LegacyPolarHitGeometry"))
-        let contour = try String(contentsOf: root.appendingPathComponent("Sources/SickPLSMonitorKit/SpatialRoomContour.swift"))
+        let contour = try String(contentsOf: root.appendingPathComponent("Sources/PlanariumKit/SpatialRoomContour.swift"))
         XCTAssertFalse(contour.contains("class SpatialRoomContourStore"))
     }
     func testCleanupHasNoUnusedRetireControlOrUnreachableBranchAndMeterContractIsCurrent() throws {

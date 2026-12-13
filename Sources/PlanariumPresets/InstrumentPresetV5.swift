@@ -1,7 +1,7 @@
 import Foundation
 import PlanariumDomain
 
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 /// Complete document, optionally without a channel for cell/harmony templates.
 /// An omitted document.channel preserves the live channel; a present empty

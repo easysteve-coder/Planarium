@@ -10,8 +10,8 @@ where things are and how they connect.
  INPUT                        MUSICAL ENGINE                         OUTPUT
  ─────                        ──────────────                         ──────
  SICK PLS scanner ─┐
-  SickPLSCore        │ profiles  PlanariumDomain                      PlanariumSoundCore
-  SickPLSMacTransport├────────►  (cells, layers, scenes, PlayEngine)  (OutputRouter, ownership,
+  PlanariumScannerCore        │ profiles  PlanariumDomain                      PlanariumSoundCore
+  PlanariumScannerMacTransport├────────►  (cells, layers, scenes, PlayEngine)  (OutputRouter, ownership,
   PlanariumInput    ─┘                │                               planning, port adapters)
                                       │  MusicEvent                         │            │
  Game controller ──┐                  ▼                                     ▼            ▼
@@ -39,14 +39,14 @@ where things are and how they connect.
   scanner and nothing about Audio Units.
 - **PlanariumDomain** is the spatial instrument: polar cells (1 cm × 0.5°), layers,
   surfaces, scenes, detection. It still depends on the scanner's geometry
-  (`SickPLSCore`, `PLSDeviceValues`); that is intended — it is the scanner's
+  (`PlanariumScannerCore`, `PlanariumScannerValues`); that is intended — it is the scanner's
   musical model.
 - **PlanariumRuntime** runs everything on one serial queue: scanner profiles,
   controller reports, simulation, panic, sleep, port changes. Both sources are
   reconciled against one router, so a note has exactly one owner.
 - **PlanariumAudio** hosts Audio Unit instruments and effects in process (8 channel
   strips); **PlanariumMIDI** sends to CoreMIDI and sends or follows MIDI clock.
-- **PlanariumApplication** composes the parts for the app; **SickPLSMonitor** is the
+- **PlanariumApplication** composes the parts for the app; **Planarium** is the
   SwiftUI/AppKit app.
 
 Module edges are enforced by tests: `TargetBoundaryTests` checks every production
@@ -75,7 +75,7 @@ example, Audio Unit code in the musical core.
 | change how notes reach instruments | `Sources/PlanariumSoundCore/OutputRouter.swift` |
 | see both sources together | `Sources/PlanariumRuntime/PerformanceRuntime.swift`, `Tests/PlanariumRuntimeTests/ControllerSourceRuntimeTests.swift` |
 | build presets offline | [`PatchKit/README.md`](../PatchKit/README.md) |
-| change the controller view | `Sources/SickPLSMonitor/ControllerStageView.swift`, `ControllerAssignmentInspector.swift` |
+| change the controller view | `Sources/Planarium/ControllerStageView.swift`, `ControllerAssignmentInspector.swift` |
 
 A general input-source interface (so that new devices plug in without touching the
 runtime) is planned once a third kind of input is added; today the runtime knows

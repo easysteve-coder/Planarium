@@ -115,7 +115,7 @@ public struct SpatialAssignmentDraft: Equatable, Sendable {
             return draft
         case .constant(let value):
             return Self(target: target, kind: .constant, minimumValue: value, maximumValue: value, ccNumber: cc)
-        case .continuous(let minimum, let maximum, let direction, let curve):
+        case .continuous(let minimum, let maximum, let direction, let curve, _):
             return Self(target: target, kind: .continuous, directionDegrees: direction,
                         minimumValue: minimum, maximumValue: maximum, curve: curve, ccNumber: cc)
         case .scale(let root, let low, let high, let scale, let direction, let ascending, let transition):

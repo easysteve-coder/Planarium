@@ -1,11 +1,11 @@
 import Combine
 import PlanariumInput
-import SickPLSMacTransport
-import SickPLSCommissioning
-import SickPLSCommissioningControl
-import SickPLSCore
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerMacTransport
+import PlanariumScannerCommissioning
+import PlanariumScannerCommissioningControl
+import PlanariumScannerCore
+import PlanariumScannerControlCore
+import PlanariumKit
 
 @MainActor public final class ScannerWorkspaceModel: ObservableObject {
 
@@ -246,7 +246,7 @@ import SickPLSMonitorKit
     /// Unterscheidung verschwinden, die Auflage **D4** verlangt.
     ///
     /// **Die Live-Angabe ist reine Messung:** Sie entsteht bei jedem
-    /// Aufruf frisch aus ``SickPLSMonitorKit/ZoneEditorState/evaluations(against:)``
+    /// Aufruf frisch aus ``PlanariumKit/ZoneEditorState/evaluations(against:)``
     /// auf dem **gerade** vorliegenden Profil — kein gespeicherter Wert,
     /// keine Prognose. Die Prognose der Laufzeitbrücke ist ein anderer
     /// Pfad und erreicht diese Anzeige nicht.
@@ -315,7 +315,7 @@ import SickPLSMonitorKit
     //
     // Fünf Methoden nach demselben Muster wie das bestehende Hand-Learn
     // einer bereits vorhandenen Zone (SICK-032c2) -- sie reichen jeweils
-    // genau einen Bedienschritt an ``SickPLSMonitorKit/ZoneEditorState``
+    // genau einen Bedienschritt an ``PlanariumKit/ZoneEditorState``
     // weiter. Kein zweiter Profileingang: Der Entwurf wird über dieselbe
     // ``receive(_:)``-Zustellung gefüttert wie Lernen und Runtime.
 
@@ -408,7 +408,7 @@ import SickPLSMonitorKit
     /// (Auftragstext, SICK-032c3a-K1 Abschnitt 4, letzter Punkt). Für die
     /// beiden anderen Eingaben wird **zuerst** ``learnDraftFocusArea(within:)``
     /// berechnet; nur bei einem tatsächlichen ``ScanFieldFocusArea/Result``
-    /// wird ``SickPLSMonitorKit/ZoneEditorState/applyLearnDraftFocusInput(_:)``
+    /// wird ``PlanariumKit/ZoneEditorState/applyLearnDraftFocusInput(_:)``
     /// überhaupt gerufen -- eine Verweigerung verbraucht und sperrt
     /// nichts. Die tatsächliche **Anwendung** eines Ausschnitts bleibt
     /// Sache der Ansicht (SICK-032c3b); dieser Koordinator liefert nur
@@ -447,7 +447,7 @@ import SickPLSMonitorKit
     /// wäre der relevante Bereich jetzt", beliebig oft.
     ///
     /// `within` ist ein reiner Werkzeugempfänger (wie bei
-    /// ``SickPLSMonitorKit/ScanFieldFit/viewport(fitting:within:)``) --
+    /// ``PlanariumKit/ScanFieldFit/viewport(fitting:within:)``) --
     /// das Ergebnis ist unabhängig vom aktuell sichtbaren Ausschnitt der
     /// Ansicht.
     public func learnDraftFocusArea(
@@ -581,7 +581,7 @@ import SickPLSMonitorKit
 
     /// Startet den Lernvorgang auf der **ausgewählten** Zone.
     ///
-    /// Armiert wird ausschließlich über ``SickPLSMonitorKit/ZoneEditorState/armLearn(zoneID:configuration:)``;
+    /// Armiert wird ausschließlich über ``PlanariumKit/ZoneEditorState/armLearn(zoneID:configuration:)``;
     /// die Ablehnung einer eingeschalteten Zone (Auflage **D2**) und die
     /// eines bereits laufenden Vorgangs kommen unverändert von dort.
     @discardableResult

@@ -30,7 +30,7 @@ import PlanariumRuntime
         XCTAssertTrue(message.contains("required condition is false"), message)
         XCTAssertTrue(message.contains("com.apple.coreaudio.avfaudio"), message)
         XCTAssertNil(host.inserts[bad.id]); XCTAssertEqual(host.status[.insert(good.id)], .loaded)
-        XCTAssertEqual(engine.attachedNodes.subtracting([engine.mainMixerNode, engine.outputNode]).count, 6, "Failed insert is absent; converter, strip mixer/gain, sum gain, fade and good insert remain")
+        XCTAssertEqual(engine.attachedNodes.subtracting([engine.mainMixerNode, engine.outputNode]).count, 7, "Failed insert is absent; converter, strip mixer/gain, sum gain, fade, dry gate and good insert remain")
         let converter = try property("converter", of: graph, as: AVAudioMixerNode.self)
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let source = AVAudioSourceNode(format: format) { _, _, frames, list in
@@ -72,7 +72,7 @@ import PlanariumRuntime
         let graph = AVAudioGraph(); try graph.configure(.init(offline: true))
         graph.connect(instrument: nil, inserts: []); try graph.start()
         defer { graph.stop() }
-        let meterNode = try XCTUnwrap(property("fadeNode", of: graph, as: Optional<AVAudioUnit>.self))
+        let meterNode = try XCTUnwrap(property("dryNode", of: graph, as: Optional<AVAudioUnit>.self))
         meterNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { _, _ in }
         XCTAssertThrowsError(try graph.installMeter(PeakHolder())) { error in
             XCTAssertTrue(error is PluginLoadError)

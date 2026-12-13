@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "name": "Controller 01 Kadenz-Kreuz",
+  "summary": "Das Steuerkreuz spielt die vier Akkorde I–IV–V–vi in C; der rechte Stick spielt dazu die C-Dur-Pentatonik im Kreis. Der Scanner spielt hier nichts.",
+  "velocity": 85,
+  "channels": [
+    { "id": "piano", "name": "Piano", "instrument": "apple.dls.piano", "effects": ["apple.reverb"], "levelDb": -8 },
+    { "id": "lead", "name": "Lead", "instrument": "apple.dls.strings", "levelDb": -10 }
+  ],
+  "playArea": { "type": "rectangle", "xMinCm": -50, "xMaxCm": 50, "yMinCm": 40, "yMaxCm": 120 },
+  "regions": [],
+  "pad": { "assignments": [
+    { "id": "i", "label": "C", "element": "dpadUp", "notes": ["C4", "E4", "G4"], "channel": "piano", "color": "#4CAF50" },
+    { "id": "iv", "label": "F", "element": "dpadLeft", "notes": ["F3", "A3", "C4"], "channel": "piano", "color": "#2196F3" },
+    { "id": "v", "label": "G", "element": "dpadRight", "notes": ["G3", "B3", "D4"], "channel": "piano", "color": "#FF9800" },
+    { "id": "vi", "label": "Am", "element": "dpadDown", "notes": ["A3", "C4", "E4"], "channel": "piano", "color": "#9C27B0" },
+    { "id": "melodie", "label": "Pentatonik", "element": "rightStick", "channel": "lead", "color": "#E91E63",
+      "play": { "kind": "scale", "scale": "majorPentatonic", "from": "C5", "to": "C6", "startDegrees": 90 } }
+  ] }
+}

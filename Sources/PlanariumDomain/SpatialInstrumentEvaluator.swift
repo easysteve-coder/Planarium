@@ -1,6 +1,6 @@
 import Foundation
-import PLSDeviceValues
-import SickPLSCore
+import PlanariumScannerValues
+import PlanariumScannerCore
 
 /// Pure coarse-cell value projection for editor labels. Live profiles use
 /// the compiled detection and value plan; this type owns no selection state.
@@ -72,7 +72,7 @@ public struct SpatialInstrumentEvaluator: Sendable {
         let allValueCells: Set<MetricGridCell>
         let extent: DirectionalExtent?
         switch routing.program {
-        case let .continuous(_, _, direction, _),
+        case let .continuous(_, _, direction, _, _),
              let .scale(_, _, _, _, direction, _, _):
             allValueCells = Set(layer.polarCells.map(\.valueCell))
             extent = directionalExtent(
@@ -128,7 +128,7 @@ public struct SpatialInstrumentEvaluator: Sendable {
         case .programChange(let selection): return activeCells.isEmpty ? .inactive : .programChange(selection)
         case .constant(let value):
             return activeCells.isEmpty ? .inactive : .scalar(value)
-        case let .continuous(minimum, maximum, direction, curve):
+        case let .continuous(minimum, maximum, direction, curve, _):
             guard !activeCells.isEmpty else { return .inactive }
             let cell = activeCells[activeCells.startIndex]
             let value = continuousValueAtDistance(

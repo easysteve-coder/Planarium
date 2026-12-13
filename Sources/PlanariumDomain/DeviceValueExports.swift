@@ -1,1 +1,1 @@
-@_exported import PLSDeviceValues
+@_exported import PlanariumScannerValues

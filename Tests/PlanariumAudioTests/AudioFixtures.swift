@@ -34,6 +34,7 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
     var bypasses: [Bool] = []
     var bypassObservation: (@Sendable (Bool) -> Void)?
     var bypassUnregistrations = 0
+    var lateNoteOns: UInt64 = 0
     func observeBypass(_ changed: (@Sendable (Bool) -> Void)?) {
         bypassObservation = changed
         if changed == nil { bypassUnregistrations += 1 }
@@ -55,6 +56,15 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
     }
     func setBypass(_ bypassed: Bool) { bypasses.append(bypassed) }
     func scheduleBoundary(identity: SpatialAudioUnitIdentity) -> any AUScheduleBoundary { schedule }
+    /// P-A: the insert's parameter snapshot; a new one per call, like the
+    /// production unit after a state restore.
+    var parameterSnapshots = 0
+    var parameterRecorder: ParameterRecorder?
+    func parameterBoundary(identity: SpatialAudioUnitIdentity) -> (any AUScheduleBoundary)? {
+        guard let parameterRecorder else { return nil }
+        parameterSnapshots += 1
+        return RecordingParameterSchedule(recorder: parameterRecorder, identity: identity, snapshot: parameterSnapshots)
+    }
     func requestEditor(_ completion: @escaping @MainActor @Sendable (any PluginEditor) -> Void) {
         editorRequests += 1
         if deferEditor { editorCompletion = completion } else { completion(editorFactory?() ?? editor) }
@@ -122,7 +132,30 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
 @MainActor final class FakeGraph: MixerGraphBoundary {
     var branches: [FakeGraph] = []
     var masterLevels: [Double] = []
-    func makeChannelGraph() -> any AudioGraphBoundary { let child = FakeGraph(trace: trace); branches.append(child); return child }
+    func makeChannelGraph() -> any AudioGraphBoundary { branch() }
+    /// Branches share the root's engine, as AVAudioGraph branches do.
+    private func branch() -> FakeGraph {
+        let child = FakeGraph(trace: trace); child.parentGraph = self; child.engine = engine; branches.append(child); return child
+    }
+    weak var parentGraph: FakeGraph?
+    var closing = false
+    func beginClose() { closing = true }
+    var stopAcknowledgesFades = false
+    var closed = false
+    /// The final close fails to detach an own stage (held until a retry).
+    var closeHoldsStages = false
+    func close() {
+        closed = true; trace.events.append("graph-close")
+        if closeHoldsStages { heldStages = 1 }
+    }
+    var auxBus: Int?
+    var sends: [GraphSend] = []
+    var dryEnabled = true
+    func makeAuxGraph(bus: Int) -> any AudioGraphBoundary {
+        let child = branch(); child.auxBus = bus; return child
+    }
+    func setSends(_ sends: [GraphSend]) { self.sends = sends }
+    func setDryEnabled(_ enabled: Bool) { dryEnabled = enabled }
     func setMasterLevel(decibels: Double) { masterLevels.append(decibels) }
     func installMasterMeter(_ holder: PeakHolder) {}
     func removeMasterMeter() {}
@@ -131,6 +164,7 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
     var ordered: [UUID] = []
     var source: UUID?
     var rendered: [UUID: Int] = [:]
+    var invalidRenderBlocks: UInt64 = 0
     func render() { for id in ordered { rendered[id, default: 0] += 1 } }
     var configurations: [AudioHostConfiguration] = []
     var levels: [Double] = []
@@ -181,14 +215,60 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
     }
     func attach(_ instance: PluginInstance, instrument: Bool) throws {
         if failingIdentities.contains(instance.identity) { throw PluginLoadError("format refused") }
-        trace.events.append("graph-attach"); attached.insert(instance.id)
+        trace.events.append("graph-attach"); attached.insert(instance.id); instances[instance.id] = instance
+    }
+    var instances: [UUID: PluginInstance] = [:]
+    /// A last render that may still run until the node is detached.
+    var onRemove: ((PluginInstance) -> Void)?
+    /// Instances whose safe detach fails (as a native query/detach exception would).
+    var stuckRemoves: Set<UUID> = []
+    /// Every removal of this graph fails to detach.
+    var stuckAll = false
+    var undetachedIDs: Set<UUID> = []
+    /// Own stages (send gain/gate) kept after a failed detach, and whether they still fail.
+    var heldStages = 0
+    var stagesStuck = false
+    func holdsUndetached(_ instanceID: UUID) -> Bool { undetachedIDs.contains(instanceID) }
+    var holdsAnyUndetached: Bool { !undetachedIDs.isEmpty || heldStages > 0 }
+    func retryUndetached() -> Set<UUID> {
+        if !stagesStuck { heldStages = 0 }
+        let freed = stuckAll ? [] : undetachedIDs.subtracting(stuckRemoves)
+        undetachedIDs.subtract(freed)
+        for id in freed { trace.events.append("undetached-freed"); attached.remove(id) }
+        return freed
     }
     func remove(_ instance: PluginInstance) {
+        onRemove?(instance)
+        if stuckAll || stuckRemoves.contains(instance.id) {
+            trace.events.append("graph-remove-held"); undetachedIDs.insert(instance.id)
+            ordered.removeAll { $0 == instance.id }; if source == instance.id { source = nil }
+            return
+        }
         trace.events.append("graph-remove"); attached.remove(instance.id)
+        if parentGraph == nil, source != instance.id { trace.events.append("root-remove") } // root inserts only
+        if auxBus != nil { trace.events.append("aux-remove"); removed.append(instance.id) }
         ordered.removeAll { $0 == instance.id }; if source == instance.id { source = nil }
     }
+    /// The send wiring as of the last connect.
+    var wiredSends: [GraphSend.Wiring] = []
+    final class EngineFlag: @unchecked Sendable {
+        var rendering = true
+        /// Cleared alone by a configuration notice: scheduling stops, rendering may not have.
+        var schedulable = true
+        /// The native stop has not taken effect yet (still rendering).
+        var stopDelayed = false
+    }
+    /// The shared engine as the availability probe reports it.
+    var engine = EngineFlag()
+    func scheduleAvailabilityProbe() -> @Sendable () -> Bool { { [engine] in engine.rendering && engine.schedulable } }
+    var engineStopped: Bool { !engine.rendering }
+    /// Sends whose path the fake refuses to build.
+    var failingSends: Set<UUID> = []
+    var removed: [UUID] = []
     @discardableResult func connect(instrument: PluginInstance?, inserts: [PluginInstance]) -> AudioGraphConnectionResult {
         var result = AudioGraphConnectionResult()
+        for send in sends where failingSends.contains(send.id) { result.rejectedSends[send.id] = PluginLoadError("send gate refused") }
+        wiredSends = sends.filter { result.rejectedSends[$0.id] == nil }.map(\.wiring)
         for instance in inserts + [instrument].compactMap({ $0 }) {
             if let error = connectionFailures[instance.identity] { result.rejected[instance.id] = error }
         }
@@ -198,11 +278,17 @@ final class FakeSchedule: AUScheduleBoundary, @unchecked Sendable {
         return result
     }
     func setLevel(decibels: Double) { levels.append(decibels) }
-    func start() throws { starts += 1; if startFails { throw PluginLoadError("start refused") }; running = true }
+    func start() throws { starts += 1; if startFails { throw PluginLoadError("start refused") }; running = true; engine.rendering = true }
     func stop() {
         trace.events.append("graph-stop"); if meter != nil { removeMeter() }
-        running = false; transitionSilent = false; reachedToken = fadeToken
-        fadeReceipt.set(fadeToken)
+        running = false; transitionSilent = false
+        // A stop is no render: it acknowledges a pending fade only when a test asks for it.
+        if stopAcknowledgesFades { reachedToken = fadeToken; fadeReceipt.set(fadeToken) }
+        // The shared engine stops only with its last running branch.
+        let root = parentGraph ?? self
+        if !root.running && !root.branches.contains(where: \.running), !engine.stopDelayed {
+            engine.rendering = false; trace.events.append("engine-stop")
+        }
     }
 }
 private final class FakeFadeReceipt: @unchecked Sendable {
@@ -227,6 +313,18 @@ private final class FakeFadeReceipt: @unchecked Sendable {
     }
     func retire(id: UUID, ack: @escaping @MainActor @Sendable () -> Void) {
         trace.events.append("retire"); retirements.append(id); acknowledgements.append(ack)
+    }
+    /// P-A: a held performance queue; `drainQueue` runs it in order.
+    var holdsQueue = false
+    var queued: [(work: @Sendable () -> Void, ack: (@MainActor @Sendable () -> Void)?)] = []
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void) {
+        if holdsQueue { queued.append((work, nil)) } else { work() }
+    }
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void, then ack: @escaping @MainActor @Sendable () -> Void) {
+        if holdsQueue { queued.append((work, ack)) } else { work(); ack() }
+    }
+    func drainQueue() {
+        while !queued.isEmpty { let next = queued.removeFirst(); next.work(); next.ack?() }
     }
     func ack(_ index: Int = 0) {
         guard retirements.indices.contains(index), acknowledgements.indices.contains(index) else {
@@ -282,4 +380,22 @@ private final class FakeFadeReceipt: @unchecked Sendable {
     var deviceUID: String?
     var deviceName: String?
     var audioEnabled = false
+}
+
+final class ParameterRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [(snapshot: Int, address: UInt64, value: Double)] = []
+    func add(_ snapshot: Int, _ address: UInt64, _ value: Double) { lock.lock(); values.append((snapshot, address, value)); lock.unlock() }
+    var received: [(snapshot: Int, address: UInt64, value: Double)] { lock.lock(); defer { lock.unlock() }; return values }
+}
+final class RecordingParameterSchedule: AUScheduleBoundary, @unchecked Sendable {
+    let recorder: ParameterRecorder, identity: SpatialAudioUnitIdentity, snapshot: Int
+    init(recorder: ParameterRecorder, identity: SpatialAudioUnitIdentity, snapshot: Int) {
+        self.recorder = recorder; self.identity = identity; self.snapshot = snapshot
+    }
+    func scheduleMIDI(bytes: [UInt8]) -> PortSendResult { .unbound }
+    func scheduleParameter(_ target: SpatialAudioUnitParameterTarget, normalizedValue: Double) -> PortSendResult {
+        guard target.component == identity else { return .unbound }
+        recorder.add(snapshot, target.address, normalizedValue); return .sent
+    }
 }

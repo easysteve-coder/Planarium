@@ -1,6 +1,6 @@
 import Foundation
 import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 
 /// What a routing of a surface plays, in the words of the inspector.
 public enum SurfacePlays: CaseIterable, Equatable, Sendable {
@@ -139,7 +139,7 @@ extension SurfaceEditorModel {
         routings[index].program = SpatialAssignmentDraft.program(from: draft)
         // The older draft puts a CC range in ascending order, which would turn an inverse range around
         // whenever anything else about it changes. The surface inspector keeps the stored direction.
-        if draft.kind == .continuous, case .continuous(let low, let high, let degrees, let curve) = routings[index].program,
+        if draft.kind == .continuous, case .continuous(let low, let high, let degrees, let curve, _) = routings[index].program,
            draft.minimumValue > draft.maximumValue, low < high {
             routings[index].program = .continuous(minimum: draft.minimumValue, maximum: draft.maximumValue, directionDegrees: degrees, curve: curve)
         }

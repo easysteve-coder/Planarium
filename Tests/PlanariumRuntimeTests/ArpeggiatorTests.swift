@@ -40,6 +40,52 @@ final class ArpeggiatorTests: RuntimeTestCase {
             DeviceTickMeasurement(order: $0, ticks: geometry.tickSpan(at: $0)!, rawCentimeters: !empty && $0 == count / 2 ? ring : 500)!
         }, geometry: geometry)
     }
+    /// P-B: a pad trigger plays the scanner strip's arpeggiator velocity while
+    /// pulled; released or after Panic, the editor's setting applies again.
+    func testPadTriggerModulatesTheArpeggiatorAndReleaseRestoresTheEditorSetting() throws {
+        let clock = FakeClock(), au = SampleBoundaryFake(), host = HostMusicalClock()
+        host.updateInternal(tempo: 120, at: 10)
+        let runtime = PerformanceRuntime(clock: clock, mailbox: .init(), noteClock: clock, hostClock: host)
+        var editor = ArpeggiatorEffect(); editor.velocity = 40
+        let doc = try document(361, transition: .holdUntilNext, effects: [.init(arpeggiator: editor)])
+        let compiled = try InstrumentCompiler.compile(doc)
+        runtime.attach(RuntimePorts.audioUnit(boundary: au)); runtime.install(compiled)
+        runtime.sessionBegan(session); runtime.frame(frame(361)); flush(runtime)
+        let trigger = ControllerLayer(name: "Arp velocity", color: .green, element: .r2,
+            routing: .init(target: .midiEffectParameter(stripID: doc.channel.id, slotID: doc.channel.midiEffects[0].id, parameter: .velocity),
+                           program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear)))
+        let layout = try CompiledControllerLayout(.init(layers: [trigger]), source: .controller(0),
+                                                  sumEndpoint: compiled.sumMIDIEndpoint, established: compiled.outputClaims())
+        XCTAssertTrue(layout.conflicts.isEmpty, "the scanner plays notes on the strip, the pad its controls")
+        let pad = UUID()
+        runtime.installController(layout)
+        runtime.controller(.connected(session: pad, name: "DualSense"))
+        runtime.controller(.state(session: pad, sequence: 1, time: clock.now, .neutral))
+        runtime.controller(.state(session: pad, sequence: 2, time: clock.now, .init(values: [.r2: 1]))); flush(runtime)
+        clock.advance(10.3); flush(runtime)
+        XCTAssertEqual(au.entries.filter { $0.bytes[0] == 0x90 }.last?.bytes[2], 127, "pulled: full velocity")
+        runtime.controller(.state(session: pad, sequence: 3, time: clock.now, .neutral)); flush(runtime)
+        clock.advance(10.6); flush(runtime)
+        XCTAssertEqual(au.entries.filter { $0.bytes[0] == 0x90 }.last?.bytes[2], 40, "released: the editor's velocity")
+        runtime.controller(.state(session: pad, sequence: 4, time: clock.now, .init(values: [.r2: 1]))); flush(runtime)
+        clock.advance(10.7); flush(runtime)
+        XCTAssertEqual(au.entries.filter { $0.bytes[0] == 0x90 }.last?.bytes[2], 127, "pulled again")
+        runtime.panic(); flush(runtime)
+        let afterPanic = au.entries.filter { $0.bytes[0] == 0x90 }.count
+        clock.advance(10.9); flush(runtime)
+        XCTAssertEqual(au.entries.filter { $0.bytes[0] == 0x90 }.count, afterPanic, "Panic: no new arpeggio notes")
+        // A fresh scanner contact while the trigger is still held through Panic:
+        // new notes, at the editor's velocity.
+        runtime.frame(frame(361, empty: true, sequence: 2, time: 10.9)); flush(runtime)
+        runtime.frame(frame(361, sequence: 3, time: 10.95)); flush(runtime)
+        runtime.controller(.state(session: pad, sequence: 5, time: clock.now, .init(values: [.r2: 0.95]))); flush(runtime)
+        clock.advance(11.3); flush(runtime)
+        let resumed = au.entries.filter { $0.bytes[0] == 0x90 }.dropFirst(afterPanic)
+        XCTAssertFalse(resumed.isEmpty, "the scanner plays again")
+        XCTAssertTrue(resumed.allSatisfy { $0.bytes[2] == 40 }, "the held trigger stays suppressed after Panic")
+        runtime.stop(); flush(runtime)
+    }
+
     func testAuditionDrivesExistingChordArpeggiatorAndStopsOnRelease90And361() throws {
         for count in [90, 361] {
             let clock = FakeClock(), au = SampleBoundaryFake(), host = HostMusicalClock()
@@ -117,9 +163,9 @@ final class ArpeggiatorTests: RuntimeTestCase {
         })
         let compiled = try InstrumentCompiler.compile(doc)
         runtime.install(compiled)
-        let pad = ControllerAssignment(name: "Pad", color: .blue, element: .cross,
+        let pad = ControllerLayer(name: "Pad", color: .blue, element: .cross,
             routing: .init(target: .audioUnitNote(channel: 0, stripID: InstrumentChannel.legacyID), program: .chord(notes: [60, 64, 67], velocity: 90, transition: .retrigger)))
-        runtime.installController(try CompiledControllerLayout(.init(assignments: [pad]), source: .controller(0), sumEndpoint: nil, established: compiled.outputClaims()))
+        runtime.installController(try CompiledControllerLayout(.init(layers: [pad]), source: .controller(0), sumEndpoint: nil, established: compiled.outputClaims()))
         runtime.sessionBegan(session); runtime.frame(frame(90))
         runtime.simulateController(.init(pressed: [.cross])); flush(runtime)
         clock.advance(10.1); flush(runtime)
@@ -452,5 +498,28 @@ final class ArpeggiatorTests: RuntimeTestCase {
         let first = producer.step(effect: effect, tempo: 120)!, second = producer.step(effect: effect, tempo: 60)!
         XCTAssertEqual(first.0.note.velocity, 110); XCTAssertEqual(second.0.note.number, 72)
         XCTAssertEqual(first.2, 10.1875); XCTAssertEqual(second.1, 10.1875); XCTAssertEqual(second.2, 10.3125)
+    }
+}
+
+/// R4b: the audition keyboard runs through the reserved strip's arpeggiator
+/// (owner 22.11.2026 "Durch den Arpeggiator").
+final class AuditionKeyboardArpeggioTests: AuditionKeyboardTestCase {
+    func testTheKeyboardDrivesTheStripsArpeggiatorAndAStopEndsIt() throws {
+        let clock = FakeClock(), au = SampleBoundaryFake()
+        let runtime = PerformanceRuntime(clock: clock, mailbox: .init(), noteClock: clock)
+        runtime.attach(RuntimePorts.audioUnit(boundary: au))
+        let compiled = try InstrumentCompiler.compile(document(arp: true)).reserving([InstrumentChannel.legacyID])
+        runtime.install(compiled); runtime.sessionBegan(session)
+        runtime.midiSource(.audition, .connected(session: keyboard))
+        runtime.midiSource(.audition, .bytes(session: keyboard, [0x90, 60, 90, 0x90, 64, 90], time: 0)); flush(runtime)
+        clock.advance(10.5); flush(runtime)
+        let running = au.entries.count
+        XCTAssertGreaterThan(running, 0, "the held keys drive the arpeggio")
+        clock.advance(11); flush(runtime)
+        XCTAssertGreaterThan(au.entries.count, running, "it keeps stepping while held")
+        runtime.stop(); flush(runtime)
+        let stopped = au.entries.count
+        clock.advance(12); flush(runtime)
+        XCTAssertEqual(au.entries.count, stopped, "a user stop ends it")
     }
 }

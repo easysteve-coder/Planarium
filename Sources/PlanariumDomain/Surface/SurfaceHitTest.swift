@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Where a world point lies relative to a surface. The editor picks surfaces with this and with
 /// nothing else, so what a click selects is what the rasteriser would fill.

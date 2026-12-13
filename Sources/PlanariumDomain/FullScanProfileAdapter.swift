@@ -1,5 +1,5 @@
-import PLSDeviceValues
-import SickPLSCore
+import PlanariumScannerValues
+import PlanariumScannerCore
 
 public enum FullScanProfileAdapterError: Error, Equatable, Sendable {
     case unsupportedProfileGeometry

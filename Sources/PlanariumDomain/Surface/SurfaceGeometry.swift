@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 // Pure geometry of editable surfaces. Coordinates are centimetres with the scanner
 // fixed at (0, 0): +x right, +y forward, visible half space y >= 0. A bearing is
@@ -112,8 +112,10 @@ public enum SurfacePlayArea: Equatable, Sendable {
     case rectangle(xMinCm: Double, xMaxCm: Double, yMinCm: Double, yMaxCm: Double)
     case sector(fromCm: Double, toCm: Double, fromDegrees: Double, toDegrees: Double)
 
-    /// The instrument default (ROADMAP fit to room: radius 0…200 cm, full fan). Not a measured room.
-    public static let standard = SurfacePlayArea.sector(fromCm: 0, toCm: 200, fromDegrees: -90, toDegrees: 90)
+    /// The instrument default: radius 0…500 cm, full fan (Owner 18.11.2026: „5 m reicht wirklich“;
+    /// before 0…200 cm). Not a measured room and not a hard limit; it is editable up to the
+    /// processing radius.
+    public static let standard = SurfacePlayArea.sector(fromCm: 0, toCm: 500, fromDegrees: -90, toDegrees: 90)
 
     public var bounds: SurfaceBounds {
         switch self {

@@ -131,7 +131,7 @@ import PlanariumRuntime
         XCTAssertTrue(wait { host.configuration.sampleRate == 44_100 && secondHost.configuration.sampleRate == 44_100 && host.isRunning && secondHost.isRunning })
         XCTAssertTrue(host.instrument === originalFirst); XCTAssertTrue(secondHost.instrument === originalSecond)
         XCTAssertEqual(try graph.renderOffline().format.sampleRate, 44_100)
-        if let directory = ProcessInfo.processInfo.environment["SICK_TEST_ARTIFACT_DIR"] {
+        if let directory = ProcessInfo.processInfo.environment["PLANARIUM_TEST_ARTIFACT_DIR"] {
             let url = URL(fileURLWithPath: directory)
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             try pcm.withUnsafeBytes { Data($0) }.write(to: url.appendingPathComponent("two-strips-float32-stereo-planar-blocks.pcm"))

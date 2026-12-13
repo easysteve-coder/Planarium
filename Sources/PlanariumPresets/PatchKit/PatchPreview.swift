@@ -112,7 +112,8 @@ public enum PatchPreview {
             let notes = region.notes.map { PatchNoteName.name(for: $0) + "=" + String($0) }.joined(separator: ", ")
             out.append("<rect x=\"\(num(left))\" y=\"\(num(rowY - 11))\" width=\"14\" height=\"14\" fill=\"\(escape(region.color))\" fill-opacity=\"0.6\" stroke=\"\(escape(region.color))\"/>")
             let label = region.label == region.id ? escape(region.id) : "\(escape(region.id)) (\(escape(region.label)))"
-            out.append("<text x=\"\(num(left + 22))\" y=\"\(num(rowY))\" font-size=\"12\" fill=\"#222222\">\(label) · notes \(escape(notes)) · channel \(escape(region.channel)) · \(region.cells.count) cells</text>")
+            let what = region.play.map { escape($0) + (notes.isEmpty ? "" : " \(escape(notes))") } ?? "notes \(escape(notes))"
+            out.append("<text x=\"\(num(left + 22))\" y=\"\(num(rowY))\" font-size=\"12\" fill=\"#222222\">\(label) · \(what) · channel \(escape(region.channel)) · \(region.cells.count) cells</text>")
             rowY += 22
         }
         for overlap in drawing.overlaps {
@@ -122,6 +123,56 @@ public enum PatchPreview {
         }
         out.append("</svg>")
         return out.joined(separator: "\n") + "\n"
+    }
+
+    /// The same cells as `svg`, as plain polygons in centimetres for a native
+    /// view (macOS 12 has no SVG image). Built from the very build whose bytes
+    /// are offered; no margin, no labels — the view adds those.
+    public struct Figure: Sendable {
+        public struct Region: Sendable {
+            public let id: String, color: String
+            public let polygons: [[PatchPoint]]
+        }
+        public let regions: [Region]
+        public let playArea: [PatchPoint]
+        /// Play area, scanner and every cell.
+        public let bounds: PatchBounds
+    }
+
+    public static func figure(for build: PatchBuild) throws -> Figure {
+        let drawing = build.drawing
+        var regions: [Figure.Region] = [], total = 0
+        var bounds = drawing.playArea.bounds.union(PatchBounds(minX: 0, maxX: 0, minY: 0, maxY: 0))
+        for region in drawing.regions {
+            let boxes = Box.merge(region.cells)
+            total += boxes.count
+            guard total <= maximumBoxes else {
+                throw PatchKitError("the preview would need more than \(maximumBoxes) shapes — the cell pattern is too fine to draw without leaving cells out")
+            }
+            for box in boxes { bounds = bounds.union(box.bounds) }
+            regions.append(.init(id: region.id, color: region.color,
+                                 polygons: boxes.map { polygon(innerCm: $0.innerCm, outerCm: $0.outerCm, fromDegrees: $0.fromDegrees, toDegrees: $0.toDegrees) }))
+        }
+        let area: [PatchPoint]
+        switch drawing.playArea {
+        case .rectangle(let xMin, let xMax, let yMin, let yMax):
+            area = [PatchPoint(x: xMin, y: yMin), PatchPoint(x: xMax, y: yMin), PatchPoint(x: xMax, y: yMax), PatchPoint(x: xMin, y: yMax)]
+        case .sector(let from, let to, let fromDegrees, let toDegrees):
+            area = polygon(innerCm: from, outerCm: to, fromDegrees: fromDegrees, toDegrees: toDegrees)
+        }
+        return Figure(regions: regions, playArea: area, bounds: bounds)
+    }
+
+    /// Annular sector as a polygon: the outer arc in steps of at most 2°, the inner arc back (or the scanner).
+    static func polygon(innerCm: Double, outerCm: Double, fromDegrees: Double, toDegrees: Double) -> [PatchPoint] {
+        let steps = max(1, Int(((toDegrees - fromDegrees) / 2).rounded(.up)))
+        let angles = (0...steps).map { fromDegrees + (toDegrees - fromDegrees) * Double($0) / Double(steps) }
+        func point(_ radius: Double, _ degrees: Double) -> PatchPoint {
+            let t = PatchTrig.sinCos(degrees: degrees); return PatchPoint(x: radius * t.sin, y: radius * t.cos)
+        }
+        let outer = angles.map { point(outerCm, $0) }
+        let inner = innerCm > 0 ? angles.reversed().map { point(innerCm, $0) } : [PatchPoint(x: 0, y: 0)]
+        return outer + inner
     }
 
     private static func playAreaPath(_ area: PatchPlayArea, px: (Double) -> Double, py: (Double) -> Double, num: (Double) -> String) -> String {

@@ -19,7 +19,9 @@ final class PresetSummaryTests: XCTestCase {
         for name in FactoryPresetLibrary.standard.names {
             let number = Int(name.split(separator: " ")[1])
             let reading = try PresetDocumentReader.read(XCTUnwrap(FactoryPresetLibrary.standard.data(named: name))).get()
-            XCTAssertEqual(reading.summary, name.hasPrefix("Factory") ? "" : expected[number ?? -1] ?? "", name)
+            // Factory files carry no table text; Diatonic Duo carries its own short card (21.11.2026).
+            let factory = name == FactoryPresetDocument.diatonicDuoName ? FactoryPresetDocument.diatonicDuoSummary : ""
+            XCTAssertEqual(reading.summary, name.hasPrefix("Factory") ? factory : expected[number ?? -1] ?? "", name)
         }
     }
     func testRoundTripKeepsVerbatimUnicodeSummaryAndMissingFieldMeansEmpty() throws {
@@ -63,8 +65,8 @@ final class PresetSummaryTests: XCTestCase {
         let library = FactoryPresetLibrary.standard
         // Presets added after the V5 freeze have no frozen fixture; their own
         // tests pin them (ControllerFactoryPresetTests builds them byte-identically).
-        let afterFreeze: Set = [FactoryPresetDocument.controllerFirstNotesName]
-        XCTAssertEqual(library.names.count, 33)
+        let afterFreeze: Set = [FactoryPresetDocument.controllerFirstNotesName, FactoryPresetDocument.diatonicDuoName]
+        XCTAssertEqual(library.names.count, 34)
         XCTAssertEqual(library.names.filter { !afterFreeze.contains($0) }.count, 32)
         for name in library.names where !afterFreeze.contains(name) {
             var preset = try JSONDecoder().decode(InstrumentPresetV6.self, from: XCTUnwrap(library.data(named: name)))

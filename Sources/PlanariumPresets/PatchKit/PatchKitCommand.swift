@@ -8,7 +8,7 @@ public enum PatchKitCommand {
 
       kit check  --recipe R.json --catalog C/sounds.json
           Validate the recipe and print the plan as a table. Writes nothing.
-      kit build  --recipe R.json --catalog C/sounds.json --out NAME.sickpreset.json [--force]
+      kit build  --recipe R.json --catalog C/sounds.json --out NAME.planarium.json [--force]
           Same validation, then write a V6 preset atomically. An existing output file is kept
           unless --force is given. Recipe and catalog are never modified.
       kit preview --recipe R.json --catalog C/sounds.json --out PREVIEW.svg [--force]
@@ -20,9 +20,12 @@ public enum PatchKitCommand {
       kit import-state --catalog C/sounds.json --state STATE.plist --alias NAME --role instrument|effect [--description TEXT]
           Copy an existing audio-unit state property list into the catalog folder (states/NAME.plist)
           and register the alias. Never overwrites an alias or a state file. Captures nothing.
+      kit import-preset --catalog C/sounds.json --preset SAVED.planarium.json --channel NAME|N --slot instrument|N --alias NAME [--description TEXT]
+          Take the stored state of one plug-in (the strip's instrument or its effect N, 1 = first) out of a preset
+          saved in Planarium, check it like a state file and register it. The preset is only read; no plug-in is loaded.
 
-    Recipe version 1 (ring bands) or version 2 (shaped regions on a play area), play mode gate: see
-    PatchKit/README.md. A passing check means the structure is valid — it does not mean the sound
+    Recipe version 1 (ring bands), version 2 (shaped regions on a play area) or version 3 (regions
+    with play kinds, controls and scenes): see PatchKit/README.md. A passing check means the structure is valid — it does not mean the sound
     was listened to. Coordinates (version 2): centimetres, scanner at (0, 0), +x right, +y forward;
     bearing -90° left, 0° front, +90° right; rotation counter-clockwise; mirrorX before rotation.
     Exit codes: 0 ok · 1 recipe/catalog/IO problem · 2 wrong command line.
@@ -44,7 +47,7 @@ public enum PatchKitCommand {
                 _ = try (options.required("recipe"), options.required("catalog"), options.required("out"))
                 let build = try compile(options)
                 let output = URL(fileURLWithPath: try options.required("out"))
-                try write(build.data, to: output, suffix: ".sickpreset.json", build: build, force: options.flag("force"), options: options)
+                try write(build.data, to: output, suffix: ".planarium.json", build: build, force: options.flag("force"), options: options)
                 out(build.plan.render() + "Wrote \(output.path) (\(build.data.count) bytes). Structure checked only — load it in Planarium to audition.\n")
             case "preview":
                 let options = try Options(rest, values: ["recipe", "catalog", "out"], flags: ["force"])
@@ -82,6 +85,20 @@ public enum PatchKitCommand {
                     alias: try options.required("alias"), role: role, description: options.value("description") ?? "")
                 out("Imported \(receipt.alias) (\(receipt.role.rawValue), \(receipt.identityText), \(receipt.stateBytes) B) as \(receipt.statePath)"
                     + (receipt.createdCatalog ? " in a new catalog" : "") + ". The state was copied, not loaded or listened to.\n")
+            case "import-preset":
+                let options = try Options(rest, values: ["catalog", "preset", "channel", "slot", "alias", "description"], flags: [])
+                let slotText = try options.required("slot")
+                let slot: SoundCatalog.PresetSlot
+                if slotText == "instrument" { slot = .instrument }
+                else if let number = Int(slotText) { slot = .insert(number) }
+                else { throw UsageError("--slot must be instrument or an effect number (1 = first)") }
+                let receipt = try SoundCatalog.importFromPreset(
+                    catalog: URL(fileURLWithPath: try options.required("catalog")),
+                    preset: URL(fileURLWithPath: try options.required("preset")),
+                    channel: try options.required("channel"), slot: slot,
+                    alias: try options.required("alias"), description: options.value("description") ?? "")
+                out("Imported \(receipt.alias) (\(receipt.role.rawValue), \(receipt.identityText), \(receipt.stateBytes) B) as \(receipt.statePath)"
+                    + (receipt.createdCatalog ? " in a new catalog" : "") + " from the saved preset. The state was copied, not loaded or listened to.\n")
             default:
                 err("unknown kit command \"\(command)\"\n" + usage); return 2
             }
@@ -103,7 +120,9 @@ public enum PatchKitCommand {
     }
 
     private static func write(_ data: Data, to output: URL, suffix: String, build: PatchBuild, force: Bool, options: Options) throws {
-        guard output.lastPathComponent.hasSuffix(suffix), output.lastPathComponent != suffix else {
+        // The earlier preset extension stays accepted for existing scripts.
+        let accepted = suffix == ".planarium.json" ? [suffix, ".sickpreset.json"] : [suffix]
+        guard accepted.contains(where: { output.lastPathComponent.hasSuffix($0) && output.lastPathComponent != $0 }) else {
             throw PatchKitError("--out must be a file name ending in \(suffix)")
         }
         var isDirectory: ObjCBool = false

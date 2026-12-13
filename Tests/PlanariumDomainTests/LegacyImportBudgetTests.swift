@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumDomain
 
 final class LegacyImportBudgetTests: XCTestCase {

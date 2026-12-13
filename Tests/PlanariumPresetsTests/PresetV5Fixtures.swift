@@ -7,8 +7,8 @@ import PlanariumDomain
 import PlanariumMIDI
 import PlanariumRuntime
 import PlanariumInput
-import SickPLSMacTransport
-import SickPLSControlCore
+import PlanariumScannerMacTransport
+import PlanariumScannerControlCore
 @testable import PlanariumPresets
 
 func v5Document() throws -> InstrumentDocument {

@@ -1,6 +1,6 @@
 import Foundation
-import PLSDeviceValues
-import SickPLSCore
+import PlanariumScannerValues
+import PlanariumScannerCore
 
 public enum DetectionTemporalSmoothing: Codable, Equatable, Sendable {
     case off
@@ -399,7 +399,8 @@ public struct SpatialDetectionPipeline: Sendable {
             let controls = sceneControls(valid, instrument: instrument, recordingProfile: recordingProfile)
             return .init(activeHandles: selection.activeHandles,
                          candidateDistancesCentimeters: selection.candidateDistancesCentimeters,
-                         contourMatches: contourMatches, sceneControlHandles: controls.confirmed, measuredEntryHandles: controls.measured, confirmationProgress: selection.confirmationProgress)
+                         contourMatches: contourMatches, sceneControlHandles: controls.confirmed, measuredEntryHandles: controls.measured, confirmationProgress: selection.confirmationProgress,
+                         contacts: valid)
         }
         if historyPointCount != frame.geometry.pointCount {
             history.removeAll()
@@ -503,7 +504,7 @@ public struct SpatialDetectionPipeline: Sendable {
                      sceneControlHandles: controls.confirmed, measuredEntryHandles: controls.measured, confirmationProgress: selection.confirmationProgress,
                      groupingEvidence: collectGroupEvidence ? .init(measurements: groupingMeasurements,
                         groupsBeforeMinimumPoints: groupsBeforeMinimumPoints, groupsBeforeAngularSeparation: groupsBeforeAngularSeparation,
-                        acceptedOrders: acceptedGroupOrders) : nil)
+                        acceptedOrders: acceptedGroupOrders) : nil, contacts: filtered)
     }
 
     /// Use the same accepted object measurements as musical detection. One

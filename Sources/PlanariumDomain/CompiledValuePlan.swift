@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// A routing's immutable value preparation. Geometry-dependent values are
 /// reduced to one projection extent per tick; runtime evaluation only touches
@@ -18,7 +18,7 @@ internal struct CompiledValuePlan: Equatable, Sendable {
         self.program = program
         let direction: Double
         switch program {
-        case .continuous(_, _, let degrees, _),
+        case .continuous(_, _, let degrees, _, _),
              .scale(_, _, _, _, let degrees, _, _): direction = degrees
         case .randomScale: direction = 0
         case .constant, .chord, .singleNote, .programChange: direction = 0
@@ -83,7 +83,7 @@ internal struct CompiledValuePlan: Equatable, Sendable {
                 : allowedNotes[Int(deterministicHash(seed: seed, cell: activeCell)
                                    % UInt64(allowedNotes.count))]
             return .notes([SpatialPlayedNote(number: UInt8(clamping: note), velocity: 100)], transition: transition)
-        case let .continuous(minimum, maximum, _, curve):
+        case let .continuous(minimum, maximum, _, curve, _):
             guard let activeCell else { return .inactive }
             let fraction = fraction(for: activeCell, distance: candidateDistanceCentimeters)
             let shaped: Double

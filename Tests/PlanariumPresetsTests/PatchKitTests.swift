@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import PlanariumDomain
-import PLSDeviceValues
+import PlanariumScannerValues
 @testable import PlanariumPresets
 
 /// Patch Construction Kit: recipes compile through the production domain types

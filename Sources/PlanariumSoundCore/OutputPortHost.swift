@@ -8,4 +8,7 @@ public protocol OutputPortHost: AnyObject, Sendable {
     func retire(_ id: UUID, ack: @escaping @Sendable () -> Void)
     /// Releases sounding audio notes before the audio configuration changes.
     func releaseAudioForConfigurationChange()
+    /// Runs `work` on the performance queue in command order (insert
+    /// parameter routes, P-A); never waits on the caller.
+    func perform(_ work: @escaping @Sendable () -> Void)
 }

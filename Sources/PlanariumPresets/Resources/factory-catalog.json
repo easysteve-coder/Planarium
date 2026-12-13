@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "Factory 02 Controller First Notes",
+      "category": "firstSteps",
+      "source": "controller"
+    },
+    {
+      "name": "Factory 03 Diatonic Duo",
+      "category": "controller",
+      "source": "controller"
+    },
+    {
+      "name": "Harmonie 01 Ruhe und Spannung",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 02 Sehnsucht",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 03 Episch",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 04 Moll-Dreieck",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 05 Andalusisch",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 06 Modus-Schalter",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 07 Hexatonik-Stern",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 08 Terz-Ring",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 09 Goetterakkorde",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 10 Tritonus-Bruecke",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 11 Drehtuer",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 12 Liegender Ton C",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 13 Spuk",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmonie 14 Pop-Netz",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 15 Proximity Pyramid",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 16 Third Chain",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 17 Secondary Dominants",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 18 Cadence Spokes",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 19 Augmented Far Star",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 20 Augmented Pull",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 21 Fifths Loop",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 22 Diminished Staircase",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 23 Neapolitan",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 24 Rising Sun",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 25 Romanian Night",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 26 Line Cliche",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 27 Harmony Codex",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 28 Twelve-Bar Blues",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 29 Picardy Switch",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Harmony 30 Mode Wheel",
+      "category": "harmony",
+      "source": "scanner"
+    },
+    {
+      "name": "Factory 00 Blank Channel",
+      "category": "templates",
+      "source": "both"
+    },
+    {
+      "name": "Factory 01 MIDI Scale",
+      "category": "templates",
+      "source": "scanner"
+    }
+  ]
+}

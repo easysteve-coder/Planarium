@@ -46,6 +46,7 @@ private struct EditorDelivery: @unchecked Sendable { let controller: NSViewContr
     private var bypassObservation: NSKeyValueObservation?
     var audioNode: AVAudioUnit? { node }
     init(unit: AVAudioUnit) { node = unit }
+    var lateNoteOns: UInt64 { noteState?.binding.map { planarium_note_ring_stale_ons($0.sampleNotes()) } ?? 0 }
     var parameterDescriptors: [AudioUnitParameterDescriptor] {
         let identity = node.audioComponentDescription
         return (node.auAudioUnit.parameterTree?.allParameters ?? []).filter {
@@ -111,13 +112,20 @@ private struct EditorDelivery: @unchecked Sendable { let controller: NSViewContr
         // survives an instance's retire/rebind cycle.
         return SystemAUSchedule(unit: node.auAudioUnit, identity: identity, state: state)
     }
+    func parameterBoundary(identity: SpatialAudioUnitIdentity) -> (any AUScheduleBoundary)? {
+        SystemParameterSchedule(unit: node.auAudioUnit, identity: identity)
+    }
     func requestEditor(_ completion: @escaping @MainActor @Sendable (any PluginEditor) -> Void) {
         // No second render-resource allocation: the graph owns preparation.
         node.auAudioUnit.requestViewController { [self] controller in
             let delivery = EditorDelivery(controller: controller)
             Task { @MainActor in
-                let controller = delivery.controller ?? Self.legacyOrGenericController(node)
-                completion(AppKitPluginEditor(controller: controller))
+                // A reply after the release is refused and its editor objects
+                // end here, in their own pool, while this unit is still held.
+                autoreleasepool {
+                    let controller = delivery.controller ?? Self.legacyOrGenericController(node)
+                    completion(AppKitPluginEditor(controller: controller))
+                }
             }
         }
     }
@@ -317,6 +325,31 @@ final class SystemAUSchedule: AUScheduleBoundary, PlannedNoteBoundary, SampleNot
               let parameter, let range = ranges[target.address], range.identifier == target.identifier else { return .unbound }
         let value = range.minimum + Float(min(max(normalizedValue, 0), 1)) * (range.maximum - range.minimum)
         parameter(AUEventSampleTimeImmediate, 0, target.address, value)
+        return .sent
+    }
+}
+
+/// Parameters of one insert effect (P-A): the schedule block and the writable
+/// ranges as captured on Main after load/state restore. Holding the unit keeps
+/// it alive while Q still references this snapshot. No notes, no MIDI.
+final class SystemParameterSchedule: AUScheduleBoundary, @unchecked Sendable {
+    private let unit: AUAudioUnit
+    private let identity: SpatialAudioUnitIdentity
+    private let parameter: AUScheduleParameterBlock
+    private struct Range { let identifier: String; let minimum: Float; let maximum: Float }
+    private let ranges: [UInt64: Range]
+    @MainActor init(unit: AUAudioUnit, identity: SpatialAudioUnitIdentity) {
+        self.unit = unit; self.identity = identity
+        parameter = unit.scheduleParameterBlock
+        ranges = Dictionary((unit.parameterTree?.allParameters ?? []).filter {
+            $0.flags.contains(.flag_IsWritable) && $0.minValue.isFinite && $0.maxValue.isFinite && $0.maxValue > $0.minValue
+        }.map { ($0.address, Range(identifier: $0.identifier, minimum: $0.minValue, maximum: $0.maxValue)) }, uniquingKeysWith: { a, _ in a })
+    }
+    func scheduleMIDI(bytes: [UInt8]) -> PortSendResult { .unbound }
+    func scheduleParameter(_ target: SpatialAudioUnitParameterTarget, normalizedValue: Double) -> PortSendResult {
+        guard target.component == identity, normalizedValue.isFinite,
+              let range = ranges[target.address], range.identifier == target.identifier else { return .unbound }
+        parameter(AUEventSampleTimeImmediate, 0, target.address, range.minimum + Float(min(max(normalizedValue, 0), 1)) * (range.maximum - range.minimum))
         return .sent
     }
 }

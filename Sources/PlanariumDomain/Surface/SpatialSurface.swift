@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// The exact cells and per-cell actions of an existing layer, taken over unchanged. Cells and
 /// overrides are the primary data; no shape is guessed from them.

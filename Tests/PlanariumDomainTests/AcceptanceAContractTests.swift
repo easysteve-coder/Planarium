@@ -1,5 +1,5 @@
 import XCTest
-import SickPLSCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class AcceptanceAContractTests: XCTestCase {

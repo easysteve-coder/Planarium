@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 
 @MainActor public protocol PresetDocumentControlling: AnyObject {
@@ -90,6 +90,10 @@ public enum PresetTerminationResult: Equatable, Sendable {
     }
     @Published public private(set) var loadedSummary = ""
     @Published public private(set) var menuSummaries: [String: String] = [:]
+    /// The grouped menu: categories of the factory catalog, then the owner's presets.
+    @Published public private(set) var menuSections: [PresetMenuSection] = []
+    /// Shows the factory presets of one input only; never touches the loaded document.
+    @Published public private(set) var sourceFilter: PresetSourceFilter = .all
     @Published public private(set) var notice: String?
     @Published public private(set) var lastLoadedName: String?
     @Published public private(set) var isRecovered = false
@@ -325,6 +329,7 @@ public enum PresetTerminationResult: Equatable, Sendable {
         case .cancel:
             return .cancel
         case .discard:
+            discardRecoveryForQuit()
             return .terminate
         case .save:
             guard let lastLoadedName, !isFactoryPreset(lastLoadedName) else {
@@ -333,6 +338,18 @@ public enum PresetTerminationResult: Equatable, Sendable {
             }
             return save(name: lastLoadedName) ? .terminate : .stayRunning
         }
+    }
+
+    /// "Don't Save" on quit discards the unsaved state for good: no later
+    /// snapshot, the stored one removed before the app ends, and the baseline
+    /// moved past it, so the next start opens the last preset instead of
+    /// recovering it again (recovery stays for crashes and forced ends only).
+    private func discardRecoveryForQuit() {
+        recoveryStopped = true; recoveryDebounce = nil; recoveryDeadline = nil
+        // A new generation invalidates any snapshot still queued (same cut as Save/Load).
+        recoveryDefaults?.set(UUID().uuidString, forKey: "presetRecoveryGeneration")
+        recoveryDefaults?.set(recoveryNow().timeIntervalSince1970, forKey: "presetLastSaved")
+        recoveryStore?.clear(); recoveryStore?.flush()
     }
 
     public func refresh() {
@@ -345,6 +362,8 @@ public enum PresetTerminationResult: Equatable, Sendable {
                 let root = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 return (name, root?["summary"] as? String ?? "")
             })
+            rebuildMenuSections()
+            if let problem = factoryPresets.catalogProblem { notice = problem }
         } catch {
             notice = "Preset list unreadable: \(error)"
         }
@@ -454,6 +473,39 @@ public enum PresetTerminationResult: Equatable, Sendable {
             return nil
         }
         return loadResolved(name)
+    }
+
+    /// The stage's preset step (a footswitch, owner 20.11.2026): the next or
+    /// previous entry of the menu as it is shown (filter included, no wrap),
+    /// loaded on the menu's own path — but never with a dialog. Unsaved
+    /// changes, an open decision or a missing neighbour leave everything as it
+    /// is and only say why; nothing is saved or discarded (Codex 2e §3).
+    public enum Step: Sendable { case next, previous }
+    @discardableResult public func step(_ direction: Step) -> Bool {
+        func refuse(_ reason: String) -> Bool { notice = reason; return false }
+        guard pendingLoad == nil, pendingLoadName == nil, pendingSaveName == nil, pendingDeleteName == nil,
+              !isSaveAsPresented, !isDescriptionEditorPresented else {
+            return refuse("Preset step ignored: a preset decision is open.")
+        }
+        // A value still being typed counts: take it before deciding (Codex 2e-2 A).
+        documentOwner.commitPendingPresetEdits()
+        if let reason = unsavedChangeReasons.first {
+            return refuse("Preset step ignored: unsaved changes (\(reason)).")
+        }
+        let order = Self.stepOrder(menuSections)
+        guard let current = lastLoadedName, let index = order.firstIndex(of: current) else {
+            return refuse("Preset step ignored: the loaded preset is not in the shown list.")
+        }
+        let target = direction == .next ? index + 1 : index - 1
+        guard order.indices.contains(target) else {
+            return refuse(direction == .next ? "Preset step ignored: this is the last preset." : "Preset step ignored: this is the first preset.")
+        }
+        return loadResolved(order[target]) != nil
+    }
+    /// The loadable entries of the shown menu, in menu order, by identity.
+    public static func stepOrder(_ sections: [PresetMenuSection]) -> [String] {
+        var seen = Set<String>()
+        return sections.flatMap(\.entries).map(\.identity).filter { seen.insert($0).inserted }
     }
 
     @discardableResult
@@ -627,6 +679,18 @@ public enum PresetTerminationResult: Equatable, Sendable {
         delete(name, confirmed: confirmed)
     }
 
+    public func setSourceFilter(_ filter: PresetSourceFilter) {
+        guard filter != sourceFilter else { return }
+        sourceFilter = filter
+        rebuildMenuSections()
+    }
+
+    private func rebuildMenuSections() {
+        menuSections = PresetMenuSection.sections(names: names, factoryName: { [self] identity in
+            isFactoryPreset(identity) ? displayName(for: identity) : nil
+        }, catalog: factoryPresets.catalog, filter: sourceFilter)
+    }
+
     public func isFactoryPreset(_ name: String) -> Bool {
         factoryData(named: name) != nil
     }
@@ -644,10 +708,8 @@ public enum PresetTerminationResult: Equatable, Sendable {
         // The chosen filename is the portable preset's identity.  Library
         // identity remains untouched, so Export can never replace a preset.
         let filename = url.lastPathComponent
-        let suffix = ".\(PresetFileStore.fileExtension)"
-        let name = (filename.hasSuffix(suffix)
-            ? String(filename.dropLast(suffix.count))
-            : url.deletingPathExtension().lastPathComponent).trimmingCharacters(in: .whitespaces)
+        let name = (PresetFileStore.presetName(ofFile: filename)
+            ?? url.deletingPathExtension().lastPathComponent).trimmingCharacters(in: .whitespaces)
         guard PresetFileStore.isValidName(name) else {
             notice = "Export failed: Invalid file name; use letters, digits, spaces, - and _ (1…64 characters)."
             return
@@ -699,9 +761,46 @@ public enum PresetTerminationResult: Equatable, Sendable {
         else { notice = "Imported: \(imported.joined(separator: ", ")). Not imported: \(rejected.joined(separator: ", "))" }
     }
 
-    private func uniqueImportedName(_ proposed: String) -> String {
+    /// A checked proposal of the patch assistant (point 7): its exact preset
+    /// bytes are saved to the library under a new name that overwrites nothing,
+    /// then loaded on the ordinary path — pending edits first, then the
+    /// unsaved-changes decision. Cancelling that decision changes the document
+    /// not at all; the saved preset stays in the library (the button says so).
+    @discardableResult public func adoptProposal(_ data: Data) -> String? {
+        guard authorizeMutation() else { return nil }
+        do {
+            let reading = try PresetDocumentReader.read(data).get()
+            let seed = try FactoryPresetDocument.empty()
+            let document = try reading.replacing(seed)
+            // A fresh library listing, then a write that refuses an existing
+            // file; a name taken meanwhile moves on to the next free one.
+            refresh()
+            var taken = Set<String>(), stored: String?
+            while stored == nil, taken.count < 100 {
+                let name = uniqueImportedName(reading.name, excluding: taken)
+                let canonical = try PresetDocumentWriter.encode(.init(name: name, document: document, viewport: reading.viewport,
+                                                                      includesChannel: reading.includesChannel, summary: reading.summary))
+                if try store.saveNew(canonical, as: name) { stored = name } else { taken.insert(name) }
+            }
+            guard let name = stored else { throw PresetStoreError.ioFailed("no free name") }
+            storedNames.insert(name)
+            refresh()
+            documentOwner.commitPendingPresetEdits()
+            if load(name) == nil, pendingLoad == nil {
+                notice = "Saved as \(name); not loaded."
+            } else if pendingLoad != nil {
+                notice = "Saved as \(name). Unsaved changes – decision required."
+            }
+            return name
+        } catch {
+            notice = "Proposal not saved: the preset was rejected."
+            return nil
+        }
+    }
+
+    private func uniqueImportedName(_ proposed: String, excluding extra: Set<String> = []) -> String {
         let base = PresetFileStore.isValidName(proposed) ? proposed : "Imported Preset"
-        let occupied = Set(names.map { $0.hasPrefix(Self.factoryPrefix) ? String($0.dropFirst(Self.factoryPrefix.count)) : $0 })
+        let occupied = Set(names.map { $0.hasPrefix(Self.factoryPrefix) ? String($0.dropFirst(Self.factoryPrefix.count)) : $0 }).union(extra)
         guard !occupied.contains(base) else {
             var number = 2
             while occupied.contains("\(base) \(number)") { number += 1 }

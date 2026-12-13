@@ -6,8 +6,8 @@ import PlanariumDomain
 import PlanariumRuntime
 import PlanariumAudio
 import PlanariumMIDI
-import SickPLSCore
-import SickPLSMonitorKit
+import PlanariumScannerCore
+import PlanariumKit
 import PlanariumPresets
 
 /// Immutable Foundation token. NotificationCenter permits removal on any thread;
@@ -88,6 +88,10 @@ private final class AuditionActivationObserver: @unchecked Sendable {
     public private(set) var presetChangeGeneration: UInt64 = 0
     public private(set) var presetPluginChangeGeneration: UInt64 = 0
     public private(set) var compiledInstrument: CompiledInstrument
+    /// The strip the audition keyboard plays (R4): local, never in the document,
+    /// no undo. While set, that strip belongs to the keyboard alone; the scanner,
+    /// the pad and the MIDI sources fall silent there (see `setAuditionStrip`).
+    @Published public private(set) var auditionStrip: UUID?
     public let notices = InstrumentNoticeState()
     public private(set) var notice: String? {
         get { notices.text }
@@ -201,6 +205,10 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         let name: String
         let restoresRoomContour: Bool
         var restoresCanvasSelection: Bool
+        /// The layer origins of the edit between this state and its neighbour
+        /// in history (`ControllerLayerEdit.origins`). Redo hands them to the
+        /// install again, so a redone split or duplicate plays like the first.
+        var origins: [UUID: UUID] = [:]
     }
     private var undoStack: [History] = []
     private var redoStack: [History] = []
@@ -318,6 +326,7 @@ private final class AuditionActivationObserver: @unchecked Sendable {
     }
     public func noteDisplay(_ frame: DisplayFrame) {
         arpeggiatorModulationDisplay.update(frame.arpeggiatorModulation)
+        controllerStage.setSceneMembers(frame.controller.sceneMembers)
         guard authorize(.presentation) else { return }
         // Profile ticks stay transient; room evidence publishes only to fit UI.
         if !ownsDrawnContour, let contour = frame.contour, roomContour != contour {
@@ -438,6 +447,7 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         document = initialDocument
         audio.hostMusicalClock.updateInternal(tempo: initialDocument.beatsPerMinute, at: tempoClock.now)
         compiledInstrument = try InstrumentCompiler.compile(initialDocument)
+        auditionStrip = nil
         canvas.projectWorkspace(workspace)
         canvas.onCommand = { [weak self] in self?.receiveCanvasCommand($0) ?? false }
         canvas.onPitchOperation = { [weak self] in self?.receivePitchOperation($0) ?? false }
@@ -467,9 +477,19 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         runtime.onSceneChanged = { [weak self] scene in
             Task { @MainActor in self?.applyRuntimeScene(scene) }
         }
-        runtime.install(compiledInstrument.stampingScene(generation: sceneGeneration),
-                        controller: try? controllerStage.prepare(document.controller, scanner: compiledInstrument))
-        try audio.applyMixer(document.channels, masterLevelDecibels: document.masterLevelDecibels)
+        // A controller's tap button (TAP): the report's input time travels with
+        // the press, so neither a busy Q nor the hop to Main bends the interval.
+        // A press from an earlier preset session or before a stop/Panic is void.
+        runtime.onTempoTap = { [weak self] tap in
+            Task { @MainActor in
+                guard let self, tap.session == self.document.revision.session, self.runtime.isCurrent(tap) else { return }
+                self.tapTempo(at: tap.time)
+            }
+        }
+        let pad = try? controllerStage.prepare(document.controller, scanner: compiledInstrument)
+        runtime.install(compiledInstrument.stampingScene(generation: sceneGeneration), controller: pad,
+                        midi: (try? controllerStage.prepareMIDI(document.midiControllers, scanner: compiledInstrument, pad: pad)) ?? [])
+        try audio.applyMixer(document.channels, aux: document.auxChannels, masterLevelDecibels: document.masterLevelDecibels)
         midiClock?.setNoticeHandler { [weak self] message in
             Task { @MainActor in self?.notice = message }
         }
@@ -549,16 +569,32 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         guard authorize(.edit) else { return }
         try edit(name: name, coalescingID: nil, change)
     }
-    private func edit(name: String, coalescingID: UUID?, restoresRoomContour: Bool = false, _ change: (inout InstrumentDocument) -> Void) throws {
-        var next = document; change(&next); try commit(next, selectionBefore: canvas.selection, name: name, coalescingID: coalescingID, restoresRoomContour: restoresRoomContour)
+    private func edit(name: String, coalescingID: UUID?, restoresRoomContour: Bool = false, origins: [UUID: UUID] = [:],
+                      _ change: (inout InstrumentDocument) -> Void) throws {
+        var next = document; change(&next)
+        try commit(next, selectionBefore: canvas.selection, name: name, coalescingID: coalescingID, restoresRoomContour: restoresRoomContour, origins: origins)
+    }
+    /// A controller layer edit: document and its origins as one undoable step.
+    func editController(name: String, origins: [UUID: UUID], _ change: (inout InstrumentDocument) -> Void) throws {
+        guard authorize(.edit) else { return }
+        try edit(name: name, coalescingID: nil, origins: origins, change)
     }
     private func retainsRuntimeMetadata(_ value: InstrumentDocument) -> Bool {
         value.spatial.layers == document.spatial.layers && value.scenes == document.scenes &&
             zip(value.channels, document.channels).allSatisfy { next, old in next.name == old.name && next.color == old.color }
     }
-    private func commit(_ value: InstrumentDocument, selectionBefore: CanvasSelection, name: String, force: Bool = false, restoringPluginStates: Bool = false, coalescingID: UUID? = nil, restoresRoomContour: Bool = false, restoresCanvasSelection: Bool = false, releasingChannels: Set<UUID> = [], historyDocument: InstrumentDocument? = nil) throws {
+    private func commit(_ value: InstrumentDocument, selectionBefore: CanvasSelection, name: String, force: Bool = false, restoringPluginStates: Bool = false, coalescingID: UUID? = nil, restoresRoomContour: Bool = false, restoresCanvasSelection: Bool = false, releasingChannels: Set<UUID> = [], historyDocument: InstrumentDocument? = nil, origins: [UUID: UUID] = [:]) throws {
         guard force || value != document || (restoringPluginStates && !releasingChannels.isEmpty) else {
             for id in releasingChannels { runtime.releaseAudioChannel(id) }; return
+        }
+        // A strip change can break a chord variation (an arpeggiator on a target's
+        // strip): refused before anything changes, never a silent pad (VARIATION V3c).
+        // Only the set of arpeggiated strips matters here; faders, pan and names never rebuild the pad plan.
+        if InstrumentChannel.arpeggiated(value.channels) != InstrumentChannel.arpeggiated(document.channels), value.controller.layers.contains(where: { if case .chordVariation = $0.routing.target { return true }; return false }) {
+            do { try value.validateController() } catch ControllerLayoutError.invalidVariation(let id) {
+                notice = "Rejected · \(value.controller.layers.first { $0.id == id }?.name ?? "A chord variation") varies a chord on this strip · an arpeggiator cannot play under it"
+                throw ControllerLayoutError.invalidVariation(assignmentID: id)
+            }
         }
         // Any confirmed edit that is not part of an open surface series closes that series first,
         // so a later cancel can never roll back history that edit has since extended.
@@ -580,7 +616,8 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         }
         if coalescingID == nil || coalescingID != lastCanvasEditID || !redoStack.isEmpty {
             undoStack.append(.init(document: historyDocument ?? document, selection: selectionBefore, name: name,
-                restoresRoomContour: restoresRoomContour, restoresCanvasSelection: force || restoresCanvasSelection))
+                restoresRoomContour: restoresRoomContour, restoresCanvasSelection: force || restoresCanvasSelection,
+                origins: origins))
         } else if restoresCanvasSelection, !undoStack.isEmpty {
             undoStack[undoStack.count - 1].restoresCanvasSelection = true
         }
@@ -589,9 +626,30 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         redoStack.removeAll()
         if force { runtime.stop() }
         for id in releasingChannels { runtime.releaseAudioChannel(id) }
-        install(next, compiled: compiled, restoringPluginStates: restoringPluginStates, mixerOnly: mixerOnly, replacingScene: force)
+        install(next, compiled: compiled, restoringPluginStates: restoringPluginStates, mixerOnly: mixerOnly, replacingScene: force, origins: origins)
     }
-    private func install(_ value: InstrumentDocument, compiled: CompiledInstrument, restoringPluginStates: Bool = false, mixerOnly: Bool = false, replacingScene: Bool = false) {
+    /// Reserves `strip` for the audition keyboard, or gives the reservation back
+    /// (nil), as ONE runtime change (Codex R4 variant 1): the scanner, pad and
+    /// MIDI plans are compiled against the new reservation and installed
+    /// together; Q releases the other sources' owners on the newly reserved
+    /// strip only, and blocks their held contacts on a freed strip until they
+    /// really end. A target replaces the previous one (no accumulation).
+    public func setAuditionStrip(_ strip: UUID?) {
+        guard strip != auditionStrip, strip.map({ id in document.channels.contains { $0.id == id } }) ?? true else { return }
+        auditionStrip = strip
+        let compiled = compiledInstrument.reserving(strip.map { [$0] } ?? [])
+        compiledInstrument = compiled
+        let pad = try? controllerStage.prepare(document.controller, scanner: compiled)
+        let midi = (try? controllerStage.prepareMIDI(document.midiControllers, scanner: compiled, pad: pad)) ?? []
+        runtime.install(compiled.stampingScene(generation: sceneGeneration), controller: pad, midi: midi, resetsPadScene: false)
+    }
+
+    private func install(_ value: InstrumentDocument, compiled unreserved: CompiledInstrument, restoringPluginStates: Bool = false, mixerOnly: Bool = false,
+                         replacingScene: Bool = false, origins: [UUID: UUID] = [:]) {
+        // R4: every plan carries the current audition reservation; a strip that
+        // is gone ends it (its sound is released with the strip itself).
+        if let strip = auditionStrip, !value.channels.contains(where: { $0.id == strip }) { auditionStrip = nil }
+        let compiled = unreserved.reserving(auditionStrip.map { [$0] } ?? [])
         // Deliberate authoring/Undo of activity is distinct from an old scene
         // mirror accompanying an unrelated edit while Main delivery is held.
         let authoredScene = !mixerOnly && {
@@ -605,12 +663,14 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         let workspaceChanged = value.spatial.layers != document.spatial.layers || value.editorGrid != document.editorGrid ||
             value.scenes != document.scenes || value.currentSceneID != document.currentSceneID || value.detection != document.detection
         let channelMetadataChanged = value.channelName != document.channelName || value.channelColor != document.channelColor
-        let controllerChanged = value.controller != document.controller
+        let controllerChanged = value.controller != document.controller || value.midiControllers != document.midiControllers
         document = value
         if !mixerOnly { surfaceEditorStorage?.documentDidChange(value) }
         midiClock?.setTempo(value.beatsPerMinute)
         if clockDirection == .off || midiClock == nil { audio.hostMusicalClock.updateInternal(tempo: value.beatsPerMinute, at: tempoClock.now) }
-        if replacingScene { audition(nil); tapHistory.reset() }
+        // A replaced document ends every open card: no draft of the old one
+        // can reach the new one.
+        if replacingScene { audition(nil); tapHistory.reset(); controllerStage.selection.closeCard(); controllerStage.selection.closeZones() }
         compiledInstrument = compiled
         if workspaceChanged || replacingScene {
             canvas.projectWorkspace(CanvasDocumentProjection.workspace(value))
@@ -629,14 +689,21 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         if !mixerOnly {
             minimumSceneRevision = value.revision
             let pad: CompiledControllerLayout?
-            do { pad = try controllerStage.prepare(value.controller, scanner: compiled) }
+            do { pad = try controllerStage.prepare(value.controller, scanner: compiled, origins: origins) }
             catch { pad = nil; notice = "Controller assignment rejected" }
-            runtime.install(compiled.stampingScene(generation: sceneGeneration, replacing: replacingScene || authoredScene), controller: pad)
+            let midiSources: [CompiledMIDIControllerLayout]
+            do { midiSources = try controllerStage.prepareMIDI(value.midiControllers, scanner: compiled, pad: pad) }
+            catch { midiSources = []; notice = "MIDI controller assignment rejected" }
+            runtime.install(compiled.stampingScene(generation: sceneGeneration, replacing: replacingScene || authoredScene),
+                            controller: pad, midi: midiSources, resetsPadScene: replacingScene)
         } else if controllerChanged {
-            do { try controllerStage.install(value.controller, scanner: compiled) }
+            do { try controllerStage.installSources(value.controller, midi: value.midiControllers, scanner: compiled, origins: origins) }
             catch { notice = "Controller assignment rejected" }
         }
-        do { try audio.applyMixer(value.channels, masterLevelDecibels: value.masterLevelDecibels, restoringPluginStates: restoringPluginStates) }
+        // Inputs follow the plan: a source's route opens only after the runtime
+        // has its engine, so its "connected" and first bytes are never dropped.
+        if !mixerOnly || controllerChanged { onMIDISourcesInstalled?(value.midiControllers.map(\.id)) }
+        do { try audio.applyMixer(value.channels, aux: value.auxChannels, masterLevelDecibels: value.masterLevelDecibels, restoringPluginStates: restoringPluginStates) }
         catch { notice = "Mixer update rejected" }
         // nil selection is the existing virtual-source choice; a document
         // without MIDI actions needs no open MIDI resource. Zero is reserved
@@ -645,9 +712,13 @@ private final class AuditionActivationObserver: @unchecked Sendable {
             // The controller resolves its endpoints like its events: an explicit
             // endpoint equal to the sum output IS the sum output.
             let sum = value.midiTarget?.uniqueID
-            let controllerEndpoints = value.controller.assignments
+            let padEndpoints = value.controller.layers
                 .filter { $0.isActive && $0.routing.target.destination == .midi }
                 .map { $0.midiEndpointID == sum ? nil : $0.midiEndpointID }
+            let midiSourceEndpoints = value.midiControllers.flatMap(\.assignments)
+                .filter { $0.isActive && $0.routing.target.destination == .midi }
+                .map { $0.midiEndpointID == sum ? nil : $0.midiEndpointID }
+            let controllerEndpoints = padEndpoints + midiSourceEndpoints
             let needsSum = canvas.workspace.requiresMIDIOutput || controllerEndpoints.contains(nil)
             midi.apply(needsSum ? (value.midiTarget ?? .init(uniqueID: 0)) : nil,
                        layerTargets: value.spatial.layers.filter { $0.allRoutings.contains { $0.target.destination == .midi } }.compactMap(\.midiTarget)
@@ -655,6 +726,13 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         }
         onWorkspaceChange?(canvas.workspace)
     }
+    /// Called after each plan with MIDI sources reached the runtime, with the
+    /// document's source ids in order (the CoreMIDI inputs follow it).
+    public var onMIDISourcesInstalled: (@MainActor ([UUID]) -> Void)?
+    /// Called before a preset replaces the document: work that belongs to the
+    /// old preset (a waiting MIDI learning attempt) ends, even when the new
+    /// preset reuses the same source and assignment ids (Codex 2e-1).
+    public var onPresetReplacing: (@MainActor () -> Void)?
     public var canUndo: Bool { !undoStack.isEmpty }
     var historyDepth: Int { undoStack.count }
     public var canRedo: Bool { !redoStack.isEmpty }
@@ -688,12 +766,14 @@ private final class AuditionActivationObserver: @unchecked Sendable {
             else { compiled = try CanvasTimingProbe.measure("runtime.compile") { try InstrumentCompiler.compile(value) } }
             roomContourConfiguration = contourSettings
             let current = History(document: document, selection: canvas.selection, name: previous.name,
-                restoresRoomContour: previous.restoresRoomContour, restoresCanvasSelection: previous.restoresCanvasSelection)
+                restoresRoomContour: previous.restoresRoomContour, restoresCanvasSelection: previous.restoresCanvasSelection,
+                origins: previous.origins)
             if undo { undoStack.removeLast(); redoStack.append(current) }
             else { redoStack.removeLast(); undoStack.append(current) }
             canvas.discardGestureForHistory()
             audio.cancelPendingChosenEditors()
-            install(value, compiled: compiled, mixerOnly: mixerOnly)
+            // Undo removes the new layers; redo brings them back with their origins.
+            install(value, compiled: compiled, mixerOnly: mixerOnly, origins: undo ? [:] : previous.origins)
             if previous.restoresCanvasSelection { canvas.projectWorkspace(canvas.workspace, selection: previous.selection) }
             return true
         } catch { notice = "History restore rejected"; return false }
@@ -724,6 +804,7 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         do { try edit(name: "Channel", coalescingID: channel.name == previous.name ? mixerEditID : nil) { document in
             if let index = document.channels.firstIndex(where: { $0.id == channel.id }) { document.channels[index] = channel }
         } }
+        catch ControllerLayoutError.invalidVariation {}  // the commit named the variation
         catch { notice = "Invalid channel" }
     }
     public func selectMIDITarget(_ target: InstrumentMIDITarget?) {
@@ -760,6 +841,7 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         duplicate.id = UUID(); duplicate.name = original.name + " copy"
         duplicate.instrument = state.instrument
         duplicate.inserts = state.inserts.map { .init(id: UUID(), plugin: $0.plugin, bypassed: $0.bypassed) }
+        duplicate.sends = original.sends.map { var send = $0; send.id = UUID(); return send }
         try edit(name: "Duplicate channel") { $0.channels.append(duplicate) }
     }
     public func layersUsingChannel(_ id: UUID) -> Int {
@@ -770,6 +852,68 @@ private final class AuditionActivationObserver: @unchecked Sendable {
     public func deleteChannel(_ id: UUID) throws {
         guard authorize(.edit) else { return }
         try edit(name: "Delete channel") { $0.channels.removeAll { $0.id == id } }
+    }
+    /// Chooses the bus of a send slot, adding the slot when `sendID` is nil and
+    /// removing it when `bus` is nil. Like Logic, the first use of a bus adds its
+    /// aux strip, in the same undo step. Removing the last send keeps the aux.
+    public func setSendBus(stripID: UUID, sendID: UUID?, bus: Int?) {
+        guard authorize(.edit) else { return }
+        guard bus.map(AuxChannel.busRange.contains) ?? true else { notice = "Invalid send"; return }
+        do { try edit(name: bus == nil ? "Remove send" : "Send") { document in
+            guard let index = document.channels.firstIndex(where: { $0.id == stripID }) else { return }
+            var sends = document.channels[index].sends
+            if let bus {
+                if let sendID, let slot = sends.firstIndex(where: { $0.id == sendID }) { sends[slot].bus = bus }
+                else { sends.append(ChannelSend(bus: bus)) }
+                if !document.auxChannels.contains(where: { $0.bus == bus }) {
+                    document.auxChannels.append(AuxChannel(bus: bus))
+                    document.auxChannels.sort { $0.bus < $1.bus }
+                }
+            } else { sends.removeAll { $0.id == sendID } }
+            document.channels[index].sends = sends
+        } }
+        catch { notice = "Send change rejected" }
+    }
+    /// Level and on/off of a send are mixer moves (allowed while performing);
+    /// the tap (pre/post) is authoring.
+    public func updateSend(stripID: UUID, _ send: ChannelSend) {
+        guard let previous = document.channels.first(where: { $0.id == stripID })?.sends.first(where: { $0.id == send.id }) else {
+            _ = authorize(.edit); return
+        }
+        guard authorize(send.preFader == previous.preFader && send.bus == previous.bus ? .mixer : .edit) else { return }
+        do { try edit(name: "Send", coalescingID: send.preFader == previous.preFader ? mixerEditID : nil) { document in
+            guard let index = document.channels.firstIndex(where: { $0.id == stripID }),
+                  let slot = document.channels[index].sends.firstIndex(where: { $0.id == send.id }) else { return }
+            document.channels[index].sends[slot] = send
+        } }
+        catch { notice = "Invalid send" }
+    }
+    /// Level, pan, mute and solo of an aux strip are mixer moves; name, color and inserts are authoring.
+    public func updateAux(_ aux: AuxChannel) {
+        guard let previous = document.auxChannels.first(where: { $0.id == aux.id }), aux.bus == previous.bus else {
+            _ = authorize(.edit); return
+        }
+        var authoring = aux
+        authoring.levelDecibels = previous.levelDecibels
+        authoring.pan = previous.pan; authoring.muted = previous.muted; authoring.soloed = previous.soloed
+        guard authorize(authoring == previous ? .mixer : .edit) else { return }
+        do { try edit(name: "Aux", coalescingID: aux.name == previous.name ? mixerEditID : nil) { document in
+            if let index = document.auxChannels.firstIndex(where: { $0.id == aux.id }) { document.auxChannels[index] = aux }
+        } }
+        catch { notice = "Invalid aux channel" }
+    }
+    /// Deletes the aux strip and every send to its bus in one undo step.
+    public func deleteAux(_ id: UUID) throws {
+        guard authorize(.edit) else { return }
+        try edit(name: "Delete aux") { document in
+            guard let bus = document.auxChannels.first(where: { $0.id == id })?.bus else { return }
+            document.auxChannels.removeAll { $0.id == id }
+            for index in document.channels.indices { document.channels[index].sends.removeAll { $0.bus == bus } }
+        }
+    }
+    public func sendsUsingAux(_ id: UUID) -> Int {
+        guard let bus = document.auxChannels.first(where: { $0.id == id })?.bus else { return 0 }
+        return document.channels.reduce(0) { $0 + $1.sends.filter { $0.bus == bus }.count }
     }
     public func updateMasterLevel(_ decibels: Double) {
         guard authorize(.mixer) else { return }
@@ -843,7 +987,7 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         runtime.audition(point)
     }
     public func panicAll() { clearAuditionPresentation(); stopClockTransport(); runtime.panic() }
-    func setControllerNotice(_ text: String) { notice = text }
+    public func setControllerNotice(_ text: String) { notice = text }
     public func setBeatsPerMinute(_ value: Double) {
         guard !isReceivingClock else { return }
         guard authorize(.tempo) else { return }
@@ -852,10 +996,13 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         do { try edit(name: "Tempo", coalescingID: nil) { $0.beatsPerMinute = value } }
         catch { notice = "Tempo must be between 30 and 300 BPM" }
     }
-    public func tapTempo() {
+    public func tapTempo() { tapTempo(at: tempoClock.now) }
+    /// A tap at a given time of the tempo clock: the T key now, a controller's
+    /// tap button at the time Q read its press (TAP).
+    public func tapTempo(at time: Double) {
         guard !isReceivingClock else { return }
         guard authorize(.tempo) else { return }
-        if let value = tapHistory.tap(at: tempoClock.now) { setBeatsPerMinute(value) }
+        if let value = tapHistory.tap(at: time) { setBeatsPerMinute(value) }
     }
     public func startClockTransport() {
         guard !isReceivingClock else { return }
@@ -918,6 +1065,16 @@ private final class AuditionActivationObserver: @unchecked Sendable {
         }
     }
     public func restorePresetScene(_ id: UUID) { selectScene(id) }
+    /// A stage key's scene slot (1…7) in the scenes of the current preset;
+    /// a missing slot only says so, nothing else is chosen (Codex 2e §4).
+    public func selectSceneSlot(_ slot: Int) {
+        guard StageAction.sceneSlots.contains(slot) else { notice = "No such scene slot"; return }
+        guard document.scenes.indices.contains(slot - 1) else {
+            notice = "Scene \(slot) does not exist in this preset"
+            return
+        }
+        selectScene(document.scenes[slot - 1].id)
+    }
     public func selectScene(_ id: UUID) {
         guard authorize(.scene) else { return }
         audition(nil)
@@ -980,6 +1137,7 @@ extension SpatialInstrumentRuntimeModel: PresetDocumentControlling {
         var value = document
         value.spatial = try value.spatial.selectingLayer(canvas.workspace.selectedLayerID)
         value.channels = try audio.snapshotMixer()
+        value.auxChannels = try audio.snapshotAux()
         return value
     }
     public func presetAuthoringDocument(comparingTo reference: InstrumentDocument) throws -> InstrumentDocument {
@@ -994,14 +1152,16 @@ extension SpatialInstrumentRuntimeModel: PresetDocumentControlling {
         }
         return value
     }
-    public func setPresetComparisonReference(_ value: InstrumentDocument) { audio.setComparisonReference(value.channels) }
+    public func setPresetComparisonReference(_ value: InstrumentDocument) { audio.setComparisonReference(value.channels, aux: value.auxChannels) }
     public func snapshotPresetDocument(comparingTo reference: InstrumentDocument) throws -> InstrumentDocument {
         var value = try presetAuthoringDocument(comparingTo: reference)
         value.channels = try audio.snapshotMixer(comparingTo: reference.channels)
+        value.auxChannels = try audio.snapshotAux(comparingTo: reference.auxChannels)
         return value
     }
     public func applyPresetDocument(_ value: InstrumentDocument, restoringPluginStates: Bool = true) throws {
         guard authorize(.loadPreset) else { return }
+        onPresetReplacing?()
         try commit(value, selectionBefore: canvas.selection, name: "Load Preset", force: true, restoringPluginStates: restoringPluginStates)
         runtimeSceneProjection = nil
         if isCapturingRoomContour { cancelRoomContourCapture(reason: "Capture cancelled: preset changed") }

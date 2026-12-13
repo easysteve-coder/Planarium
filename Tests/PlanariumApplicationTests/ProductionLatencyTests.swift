@@ -4,7 +4,7 @@ import Dispatch
 import PlanariumApplication
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 @MainActor final class ProductionLatencyTests: XCTestCase {
     private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {

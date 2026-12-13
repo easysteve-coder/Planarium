@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "name": "Rhythmus 01 Arpeggio-Ringe",
+  "summary": "Drei Ringe um den Scanner spielen Akkorde als Arpeggio. Weiter weg = andere Harmonie; R2 am Controller macht das Arpeggio schneller.",
+  "velocity": 85,
+  "channels": [ { "id": "rhodes", "name": "Rhodes", "instrument": "apple.dls.rhodes", "effects": ["apple.delay"], "levelDb": -8,
+                  "arpeggiator": { "direction": "upDown", "rate": "1/8", "octaves": 2, "gate": 55 } } ],
+  "playArea": { "type": "sector", "fromCm": 40, "toCm": 190, "fromDegrees": -60, "toDegrees": 60 },
+  "regions": [
+    { "id": "nah", "label": "Cmaj7", "shape": { "type": "sector", "fromCm": 50, "toCm": 90, "fromDegrees": -55, "toDegrees": 55 }, "notes": ["C4", "E4", "G4", "B4"], "channel": "rhodes", "color": "#4CAF50" },
+    { "id": "mitte", "label": "Am7", "shape": { "type": "sector", "fromCm": 95, "toCm": 135, "fromDegrees": -55, "toDegrees": 55 }, "notes": ["A3", "C4", "E4", "G4"], "channel": "rhodes", "color": "#2196F3" },
+    { "id": "fern", "label": "Fmaj7", "shape": { "type": "sector", "fromCm": 140, "toCm": 180, "fromDegrees": -55, "toDegrees": 55 }, "notes": ["F3", "A3", "C4", "E4"], "channel": "rhodes", "color": "#9C27B0" }
+  ],
+  "pad": { "assignments": [
+    { "id": "tempo", "label": "Arpeggio-Tempo", "element": "r2", "channel": "rhodes", "color": "#FF9800",
+      "play": { "kind": "control", "target": { "arpeggiator": "rate" }, "from": 0.4, "to": 1 } }
+  ] }
+}

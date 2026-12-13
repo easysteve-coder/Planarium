@@ -46,8 +46,160 @@ public struct SpatialAudioUnitIdentity: Codable, Hashable, Sendable {
     }
 }
 
+/// Preset format 8 (owner 18.11.2026): parameter targets on insert effects,
+/// MIDI controller sources and start programs. Older formats can carry none of
+/// them; a coder without this flag refuses them instead of dropping them.
+public extension CodingUserInfoKey {
+    static let presetFormat8Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat8Allowed")!
+}
+
+/// Thrown while coding a format-8 feature without the format-8 flag; the
+/// preset writer then chooses format 8.
+public struct PresetFormat8Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 8" }
+}
+
+/// Preset format 9 (E1, 20.11.2026): controller layer data that format 8
+/// cannot carry — solo and lock on a controller layer, and later controller
+/// scenes and drawn zones. Same contract as format 8: a coder without the flag
+/// refuses the data instead of dropping it, and the writer then chooses 9.
+public extension CodingUserInfoKey {
+    static let presetFormat9Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat9Allowed")!
+}
+
+/// Format 10 (E2): trigger travel zones, exchange groups and per-layer trigger
+/// thresholds. Same contract: a coder without the flag refuses the data.
+public extension CodingUserInfoKey {
+    static let presetFormat10Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat10Allowed")!
+}
+
+/// Format 11 (VARIATION V3): chord variation targets and the chord context of
+/// controller layers. Same contract: a coder without the flag refuses the data.
+public extension CodingUserInfoKey {
+    static let presetFormat11Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat11Allowed")!
+}
+
+/// Format 17 (Controller-Abschluss): a shake input and drawn stick regions.
+public extension CodingUserInfoKey {
+    static let presetFormat17Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat17Allowed")!
+}
+
+public struct PresetFormat17Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 17" }
+}
+
+/// Format 16 (BEWEGUNG G3b): the pad's beat pulse.
+public extension CodingUserInfoKey {
+    static let presetFormat16Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat16Allowed")!
+}
+
+public struct PresetFormat16Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 16" }
+}
+
+/// Format 15 (STICKFLÄCHE): a half-axis or radial sweep of a continuous control.
+public extension CodingUserInfoKey {
+    static let presetFormat15Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat15Allowed")!
+}
+
+public struct PresetFormat15Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 15" }
+}
+
+/// How a stick or touch position becomes a continuous value (STICKFLÄCHE S1b).
+/// Absent (nil) is the full axis every older document plays: the centre gives
+/// the middle of the range. Stored only from format 15 on.
+public enum SpatialValueSpan: String, CaseIterable, Sendable {
+    /// From the centre in the pointer's direction: centre, the opposite side and
+    /// sideways give the first endpoint, full travel the second.
+    case halfAxis
+    /// The distance from the centre in any direction: centre gives the first
+    /// endpoint, the rim the second.
+    case radial
+}
+
+extension SpatialValueSpan: Codable {
+    public init(from decoder: Decoder) throws {
+        guard decoder.userInfo[.presetFormat15Allowed] as? Bool == true else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "valueSpanNeedsFormat15"))
+        }
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let value = SpatialValueSpan(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknownValueSpan"))
+        }
+        self = value
+    }
+    public func encode(to encoder: Encoder) throws {
+        guard encoder.userInfo[.presetFormat15Allowed] as? Bool == true else { throw PresetFormat15Required("A half-axis or radial sweep") }
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+/// Format 14 (BEWEGUNG G3): the vibration target of controller layers.
+public extension CodingUserInfoKey {
+    static let presetFormat14Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat14Allowed")!
+}
+
+public struct PresetFormat14Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 14" }
+}
+
+/// Format 13 (TAP): the tap tempo target of controller layers.
+public extension CodingUserInfoKey {
+    static let presetFormat13Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat13Allowed")!
+}
+
+public struct PresetFormat13Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 13" }
+}
+
+/// Format 12 (BEWEGUNG G1): controller layers on the motion input `tilt`.
+public extension CodingUserInfoKey {
+    static let presetFormat12Allowed = CodingUserInfoKey(rawValue: "PlanariumMusicCore.presetFormat12Allowed")!
+}
+
+public struct PresetFormat12Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 12" }
+}
+
+public struct PresetFormat11Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 11" }
+}
+
+public struct PresetFormat10Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 10" }
+}
+
+public struct PresetFormat9Required: Error, Equatable, Sendable, CustomStringConvertible {
+    public let feature: String
+    public init(_ feature: String) { self.feature = feature }
+    public var description: String { "\(feature) needs preset format 9" }
+}
+
 public struct SpatialAudioUnitParameterTarget: Codable, Hashable, Sendable {
     public var stripID: UUID
+    /// nil: the strip's instrument; else the insert effect with this slot id
+    /// (never an array position: reordering keeps the receiver). Format 8.
+    public var insertID: UUID?
     public var component: SpatialAudioUnitIdentity
     public var address: UInt64
     /// Herstellerkennung als zweite, menschenlesbare Prüfkante. Die Adresse
@@ -55,18 +207,24 @@ public struct SpatialAudioUnitParameterTarget: Codable, Hashable, Sendable {
     public var identifier: String
     public var displayName: String
 
-    public init(component: SpatialAudioUnitIdentity, address: UInt64, identifier: String, displayName: String, stripID: UUID) {
+    public init(component: SpatialAudioUnitIdentity, address: UInt64, identifier: String, displayName: String, stripID: UUID,
+                insertID: UUID? = nil) {
         self.stripID = stripID
+        self.insertID = insertID
         self.component = component
         self.address = address
         self.identifier = identifier
         self.displayName = displayName
     }
 
-    private enum CodingKeys: String, CodingKey { case stripID, component, address, identifier, displayName }
+    private enum CodingKeys: String, CodingKey { case stripID, insertID, component, address, identifier, displayName }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         stripID = try values.decodeIfPresent(UUID.self, forKey: .stripID) ?? SpatialRoutingTarget.missingStripID
+        insertID = try values.decodeIfPresent(UUID.self, forKey: .insertID)
+        if insertID != nil, decoder.userInfo[.presetFormat8Allowed] as? Bool != true {
+            throw DecodingError.dataCorruptedError(forKey: .insertID, in: values, debugDescription: "insertTargetNeedsFormat8")
+        }
         component = try values.decode(SpatialAudioUnitIdentity.self, forKey: .component)
         address = try values.decode(UInt64.self, forKey: .address)
         identifier = try values.decode(String.self, forKey: .identifier)
@@ -75,6 +233,10 @@ public struct SpatialAudioUnitParameterTarget: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         if encoder.userInfo[SpatialRoutingTarget.legacyWireKey] as? Bool != true { try values.encode(stripID, forKey: .stripID) }
+        if let insertID {
+            guard encoder.userInfo[.presetFormat8Allowed] as? Bool == true else { throw PresetFormat8Required("An insert effect target") }
+            try values.encode(insertID, forKey: .insertID)
+        }
         try values.encode(component, forKey: .component)
         try values.encode(address, forKey: .address)
         try values.encode(identifier, forKey: .identifier)
@@ -110,6 +272,9 @@ extension SpatialRoutingTarget {
         case sceneSwitch(action: SpatialSceneSwitchAction, dwellSeconds: Double)
         case releaseLayer(layerID: UUID)
         case boolean(name: String)
+        case chordVariation(kind: ChordVariation, targetLayers: [UUID])
+        case tempoTap
+        case controllerHaptic
     }
     public init(from decoder: Decoder) throws {
         switch try Wire(from: decoder) {
@@ -130,6 +295,21 @@ extension SpatialRoutingTarget {
         case .sceneSwitch(let action, let dwell): self = .sceneSwitch(action: action, dwellSeconds: dwell)
         case .releaseLayer(let id): self = .releaseLayer(layerID: id)
         case .boolean(let name): self = .boolean(name: name)
+        case .chordVariation(let kind, let targets):
+            guard decoder.userInfo[.presetFormat11Allowed] as? Bool == true else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "chordVariationNeedsFormat11"))
+            }
+            self = .chordVariation(kind: kind, targetLayers: targets)
+        case .tempoTap:
+            guard decoder.userInfo[.presetFormat13Allowed] as? Bool == true else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "tempoTapNeedsFormat13"))
+            }
+            self = .tempoTap
+        case .controllerHaptic:
+            guard decoder.userInfo[.presetFormat14Allowed] as? Bool == true else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "controllerHapticNeedsFormat14"))
+            }
+            self = .controllerHaptic
         }
     }
     public func encode(to encoder: Encoder) throws {
@@ -164,6 +344,15 @@ extension SpatialRoutingTarget {
         case .sceneSwitch(let action, let dwell): value = .sceneSwitch(action: action, dwellSeconds: dwell)
         case .releaseLayer(let id): value = .releaseLayer(layerID: id)
         case .boolean(let name): value = .boolean(name: name)
+        case .chordVariation(let kind, let targets):
+            guard encoder.userInfo[.presetFormat11Allowed] as? Bool == true else { throw PresetFormat11Required("A chord variation") }
+            value = .chordVariation(kind: kind, targetLayers: targets)
+        case .tempoTap:
+            guard encoder.userInfo[.presetFormat13Allowed] as? Bool == true else { throw PresetFormat13Required("A tap tempo layer") }
+            value = .tempoTap
+        case .controllerHaptic:
+            guard encoder.userInfo[.presetFormat14Allowed] as? Bool == true else { throw PresetFormat14Required("A vibration layer") }
+            value = .controllerHaptic
         }
         try value.encode(to: encoder)
     }
@@ -172,17 +361,21 @@ extension SpatialRoutingTarget {
 
 /// A scene is an ordered, named snapshot of the audible layer set.  Control
 /// layers are deliberately excluded by `SpatialInstrumentWorkspace`.
+/// `activeControllerLayerIDs` (format 9): nil leaves the pad untouched (every
+/// older scene), an empty set mutes every pad layer, a set plays exactly these.
 public struct SpatialScene: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var activeLayerIDs: Set<UUID>
+    public var activeControllerLayerIDs: Set<UUID>?
 
-    private enum CodingKeys: String, CodingKey { case id, name, activeLayerIDs }
+    private enum CodingKeys: String, CodingKey { case id, name, activeLayerIDs, activeControllerLayerIDs }
 
-    public init(id: UUID = UUID(), name: String, activeLayerIDs: Set<UUID>) {
+    public init(id: UUID = UUID(), name: String, activeLayerIDs: Set<UUID>, activeControllerLayerIDs: Set<UUID>? = nil) {
         self.id = id
         self.name = name
         self.activeLayerIDs = activeLayerIDs
+        self.activeControllerLayerIDs = activeControllerLayerIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -190,6 +383,10 @@ public struct SpatialScene: Identifiable, Codable, Equatable, Sendable {
         id = try values.decode(UUID.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
         activeLayerIDs = try values.decode(Set<UUID>.self, forKey: .activeLayerIDs)
+        activeControllerLayerIDs = try values.decodeIfPresent(Set<UUID>.self, forKey: .activeControllerLayerIDs)
+        if values.contains(.activeControllerLayerIDs), decoder.userInfo[.presetFormat9Allowed] as? Bool != true {
+            throw DecodingError.dataCorruptedError(forKey: .activeControllerLayerIDs, in: values, debugDescription: "controllerSceneNeedsFormat9")
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -197,6 +394,10 @@ public struct SpatialScene: Identifiable, Codable, Equatable, Sendable {
         try values.encode(id, forKey: .id)
         try values.encode(name, forKey: .name)
         try values.encode(activeLayerIDs.sorted { $0.uuidString < $1.uuidString }, forKey: .activeLayerIDs)
+        if let controller = activeControllerLayerIDs {
+            guard encoder.userInfo[.presetFormat9Allowed] as? Bool == true else { throw PresetFormat9Required("Controller layers in a scene") }
+            try values.encode(controller.sorted { $0.uuidString < $1.uuidString }, forKey: .activeControllerLayerIDs)
+        }
     }
 }
 
@@ -230,6 +431,16 @@ public enum SpatialRoutingTarget: Codable, Hashable, Sendable {
     case sceneSwitch(action: SpatialSceneSwitchAction, dwellSeconds: Double)
     case releaseLayer(layerID: UUID)
     case boolean(name: String)
+    /// A transient chord variation (VARIATION V2): while its gesture plays, the
+    /// named chord layers of the same controller sound in this variation. It
+    /// sends nothing and owns no output. Not yet storable (format 11, V3).
+    case chordVariation(kind: ChordVariation, targetLayers: [UUID])
+    /// A press taps the tempo, like the T key (TAP, format 13). Fired once per
+    /// real press on the play queue; it sends nothing and owns no output.
+    case tempoTap
+    /// The pad vibrates while the layer plays, its strength the layer's value
+    /// (BEWEGUNG G3, format 14). Sends no message and owns no sound output.
+    case controllerHaptic
 
     public var isProgramChange: Bool {
         switch self { case .midiProgramChange, .audioUnitProgramChange: return true; default: return false }
@@ -304,7 +515,7 @@ public enum SpatialRoutingTarget: Codable, Hashable, Sendable {
             return .audioUnit
         case .midiNote, .midiCC, .midiProgramChange, .midiPitchBend, .midiChannelPressure, .midiAllNotesOff:
             return .midi
-        case .midiEffectParameter, .sceneSwitch, .releaseLayer, .boolean:
+        case .midiEffectParameter, .sceneSwitch, .releaseLayer, .boolean, .chordVariation, .tempoTap, .controllerHaptic:
             return .other
         }
     }
@@ -320,7 +531,7 @@ public enum SpatialRoutingTarget: Codable, Hashable, Sendable {
         case .midiPitchBend(let channel): return channel
         case .midiChannelPressure(let channel): return channel
         case .midiAllNotesOff(let channel): return channel
-        case .midiEffectParameter, .audioUnitParameter, .sceneSwitch, .releaseLayer, .boolean:
+        case .midiEffectParameter, .audioUnitParameter, .sceneSwitch, .releaseLayer, .boolean, .chordVariation, .tempoTap, .controllerHaptic:
             return nil
         }
     }
@@ -351,7 +562,7 @@ public enum SpatialRoutingTarget: Codable, Hashable, Sendable {
             return .midiAllNotesOff(channel: channel)
         case .sceneSwitch(let action, let dwellSeconds):
             return .sceneSwitch(action: action, dwellSeconds: dwellSeconds)
-        case .releaseLayer: return self
+        case .releaseLayer, .chordVariation, .tempoTap, .controllerHaptic: return self
         case .boolean(let name):
             return .boolean(name: name)
         }
@@ -459,7 +670,8 @@ public enum SpatialNoteTransition: Codable, Equatable, Hashable, Sendable {
 public enum SpatialValueProgram: Codable, Equatable, Sendable {
     case programChange(SpatialProgramChange)
     case constant(Double)
-    case continuous(minimum: Double, maximum: Double, directionDegrees: Double, curve: SpatialValueCurve)
+    /// `span` nil = full axis (every document before format 15).
+    case continuous(minimum: Double, maximum: Double, directionDegrees: Double, curve: SpatialValueCurve, span: SpatialValueSpan? = nil)
     case scale(rootMIDINote: Int, lowestMIDINote: Int, highestMIDINote: Int, scale: SpatialScale,
                directionDegrees: Double, ascending: Bool, transition: SpatialNoteTransition)
     case randomScale(rootMIDINote: Int, lowestMIDINote: Int, highestMIDINote: Int, scale: SpatialScale,
@@ -522,4 +734,3 @@ public struct SpatialCellAction: Codable, Equatable, Sendable {
         self.value = value
     }
 }
-

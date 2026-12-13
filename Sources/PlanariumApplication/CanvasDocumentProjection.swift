@@ -1,6 +1,6 @@
 import Foundation
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 /// The existing coarse canvas is an editing projection of the device lattice.
 /// Metadata edits never remigrate its masks. Only explicitly added/deleted

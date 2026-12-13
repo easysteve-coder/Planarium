@@ -625,7 +625,7 @@ final class HaltenWechselLedgerTests: XCTestCase {
             var ledger = SpatialNoteLedger(coalescesSharedNotes: true)
             _ = ledger.apply(values([pair.0]))
             let commands = ledger.apply(values([pair.0, pair.1]))
-            if ProcessInfo.processInfo.environment["SICK_HALTEN_TRACE"] == "1" {
+            if ProcessInfo.processInfo.environment["PLANARIUM_HALTEN_TRACE"] == "1" {
                 let trace = commands.compactMap { command -> String? in
                     switch command { case .noteOn(_, _, let n): return "+\(n.number)"; case .noteOff(_, _, let n): return "-\(n.number)"; default: return nil }
                 }

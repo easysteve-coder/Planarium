@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 import PlanariumAudio
 import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 @testable import PlanariumPresets
 
 @MainActor final class PresetV5StateEdgeTests: XCTestCase {

@@ -23,7 +23,12 @@ public struct PluginLoadError: Error, Equatable, Sendable {
     /// Callback may arrive on any thread. nil synchronously unregisters it.
     func observeBypass(_ changed: (@Sendable (Bool) -> Void)?)
     func scheduleBoundary(identity: SpatialAudioUnitIdentity) -> any AUScheduleBoundary
+    /// Parameters only (an insert effect, P-A): captured after load/state
+    /// restore; nil when the unit offers none.
+    func parameterBoundary(identity: SpatialAudioUnitIdentity) -> (any AUScheduleBoundary)?
     func requestEditor(_ completion: @escaping @MainActor @Sendable (any PluginEditor) -> Void)
+    /// Overdue Note-Ons the render ring dropped for this unit (cumulative).
+    var lateNoteOns: UInt64 { get }
 }
 
 @MainActor public protocol PluginComponentSource {
@@ -64,8 +69,27 @@ public struct AudioHostConfiguration: Equatable, Sendable {
     }
 }
 
+/// One send of a strip as the graph wires it. Structure (id, bus, tap) changes
+/// rewire behind the strip's silent envelope; level and `enabled` are live.
+public struct GraphSend: Equatable, Sendable {
+    public var id: UUID
+    public var bus: Int
+    public var levelDecibels: Double
+    public var preFader: Bool
+    public var enabled: Bool
+    public init(id: UUID, bus: Int, levelDecibels: Double, preFader: Bool, enabled: Bool) {
+        self.id = id; self.bus = bus; self.levelDecibels = levelDecibels; self.preFader = preFader; self.enabled = enabled
+    }
+    /// −120 dB is the stored −∞: the gate closes instead of leaving −96 dB.
+    public var sounding: Bool { enabled && levelDecibels > -120 }
+    public var wiring: Wiring { Wiring(id: id, bus: bus, preFader: preFader) }
+    public struct Wiring: Hashable, Sendable { public let id: UUID; public let bus: Int; public let preFader: Bool }
+}
+
 public struct AudioGraphConnectionResult: Sendable {
     public var rejected: [UUID: PluginLoadError] = [:]
+    /// Sends whose path or bus could not be built; every other path is wired.
+    public var rejectedSends: [UUID: PluginLoadError] = [:]
     public var failure: PluginLoadError?
     public init() {}
 }
@@ -78,6 +102,17 @@ public struct AudioGraphConnectionResult: Sendable {
     func configure(_ configuration: AudioHostConfiguration) throws
     func attach(_ instance: PluginInstance, instrument: Bool) throws
     func remove(_ instance: PluginInstance)
+    /// The instance's native node could not be detached safely: it stays
+    /// attached with its render binding, and must not be released yet.
+    func holdsUndetached(_ instanceID: UUID) -> Bool
+    /// Retries every node kept after a failed detach; returns the plug-in
+    /// instances that are now detached for good.
+    func retryUndetached() -> Set<UUID>
+    /// Any node (plug-in or own stage) is still kept after a failed detach.
+    var holdsAnyUndetached: Bool { get }
+    /// The shared native engine has really stopped (synchronous engine state,
+    /// not the scheduling availability, which a configuration notice clears early).
+    var engineStopped: Bool { get }
     @discardableResult func connect(instrument: PluginInstance?, inserts: [PluginInstance]) -> AudioGraphConnectionResult
     func setPan(_ pan: Double)
     func setLevel(decibels: Double)
@@ -95,6 +130,14 @@ public struct AudioGraphConnectionResult: Sendable {
     func stop()
     /// After retire/fade acknowledgement; releases only this branch's nodes.
     func close()
+    /// Render calls with a NaN/Inf sample at this strip's fade, across rebuilds.
+    var invalidRenderBlocks: UInt64 { get }
+    /// Sends of this strip; applied with the next connect (structure) or at once (level, gate).
+    func setSends(_ sends: [GraphSend])
+    /// The dry path after pan and fader (solo of another path closes it).
+    func setDryEnabled(_ enabled: Bool)
+    /// The owning strip closes: nothing may open it again before detach.
+    func beginClose()
     func installMeter(_ holder: PeakHolder) throws
     func removeMeter()
 }
@@ -105,6 +148,11 @@ public struct AudioGraphConnectionResult: Sendable {
     func attach(id: UUID, stripID: UUID, schedule: any AUScheduleBoundary, resetOnBind: Bool)
     func retire(id: UUID, ack: @escaping @MainActor @Sendable () -> Void)
     func releaseForConfigurationChange()
+    /// Runs on the performance queue, in order with every other command.
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void)
+    /// The same, then `ack` on Main once Q has finished `work` (and with it
+    /// every send queued before it). Never waits.
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void, then ack: @escaping @MainActor @Sendable () -> Void)
 }
 
 /// Production adapter, asynchronous in both directions. No Main/Q waits.
@@ -124,6 +172,14 @@ public struct AudioGraphConnectionResult: Sendable {
         runtime.retire(id) { Task { @MainActor in ack() } }
     }
     public func releaseForConfigurationChange() { runtime.releaseAudioForConfigurationChange() }
+    public func onPerformanceQueue(_ work: @escaping @Sendable () -> Void) { runtime.perform(work) }
+    public func onPerformanceQueue(_ work: @escaping @Sendable () -> Void, then ack: @escaping @MainActor @Sendable () -> Void) {
+        runtime.perform { work(); Task { @MainActor in ack() } }
+    }
+}
+
+public extension PluginUnit {
+    func parameterBoundary(identity: SpatialAudioUnitIdentity) -> (any AUScheduleBoundary)? { nil }
 }
 
 public extension AudioRuntimeBoundary {
@@ -131,11 +187,16 @@ public extension AudioRuntimeBoundary {
         attach(id: id, stripID: stripID, schedule: schedule)
     }
     func releaseForConfigurationChange() {}
+    /// Test runtimes have no queue: the work runs at once.
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void) { work() }
+    func onPerformanceQueue(_ work: @escaping @Sendable () -> Void, then ack: @escaping @MainActor @Sendable () -> Void) { work(); ack() }
     func attach(id: UUID, stripID: UUID, schedule: any AUScheduleBoundary) { attach(id: id, schedule: schedule) }
 }
 
 @MainActor public protocol MixerGraphBoundary: AudioGraphBoundary {
     func makeChannelGraph() -> any AudioGraphBoundary
+    /// A return strip fed by the summing mixer of `bus`.
+    func makeAuxGraph(bus: Int) -> any AudioGraphBoundary
     func setMasterLevel(decibels: Double)
     func installMasterMeter(_ holder: PeakHolder) throws
     func removeMasterMeter()
@@ -145,15 +206,24 @@ public extension PluginUnit {
     var parameterDescriptors: [AudioUnitParameterDescriptor] { [] }
     var musicalStateFingerprint: Data? { nil }
     func observeBypass(_ changed: (@Sendable (Bool) -> Void)?) {}
+    var lateNoteOns: UInt64 { 0 }
 }
 public extension PluginWindow {
     func observeClose(_ handler: @escaping @MainActor @Sendable () -> Void) {}
 }
 public extension AudioGraphBoundary {
+    func holdsUndetached(_ instanceID: UUID) -> Bool { false }
+    func retryUndetached() -> Set<UUID> { [] }
+    var holdsAnyUndetached: Bool { false }
+    var engineStopped: Bool { false }
     func setHostMusicalClock(_ clock: HostMusicalClock) {}
     func scheduleAvailabilityProbe() -> @Sendable () -> Bool { { true } }
     func fadeCompletionProbe(_ token: UInt32) -> @Sendable () -> Bool { { false } }
     func close() {}
+    var invalidRenderBlocks: UInt64 { 0 }
+    func setSends(_ sends: [GraphSend]) {}
+    func setDryEnabled(_ enabled: Bool) {}
+    func beginClose() {}
     func setPan(_ pan: Double) {}
     func observeConfigurationChange(_ handler: (@MainActor @Sendable () -> Void)?) {}
 }

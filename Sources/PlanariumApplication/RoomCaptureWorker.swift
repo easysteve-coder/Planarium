@@ -1,7 +1,7 @@
 import Foundation
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSMonitorKit
+import PlanariumKit
 
 /// The existing input binding must deliver profiles losslessly, before any
 /// coalescing: acquisition rejects sequence gaps. The lock orders submissions

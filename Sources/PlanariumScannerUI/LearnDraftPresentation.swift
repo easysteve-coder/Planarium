@@ -1,5 +1,5 @@
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 import PlanariumInput
 
 /// Wie der **vorzonale** Lernentwurf für eine neue Zone benannt wird
@@ -9,12 +9,12 @@ import PlanariumInput
 ///
 /// ## Bewusst eine Erweiterung, keine Kopie von ``ZoneLearningPresentation``
 ///
-/// Schritt (``SickPLSPerformanceSession/ZoneLearningPhase``),
+/// Schritt (``former performance session module/ZoneLearningPhase``),
 /// Verweigerungs-/Fehlschlagstexte
-/// (``SickPLSControlCore/ZoneLearningRefusal/operatorText``,
-/// ``SickPLSControlCore/ZoneLearningFailure/operatorText``), die
+/// (``PlanariumScannerControlCore/ZoneLearningRefusal/operatorText``,
+/// ``PlanariumScannerControlCore/ZoneLearningFailure/operatorText``), die
 /// Grenzendarstellung (``ZoneBoundsText``) und die lesbare
-/// Parametererklärung (``SickPLSControlCore/ZoneLearningConfiguration/explanations``)
+/// Parametererklärung (``PlanariumScannerControlCore/ZoneLearningConfiguration/explanations``)
 /// sind unverändert dieselben wie beim Lernen einer bereits vorhandenen
 /// Zone -- sie hängen nicht an einer Zonen-ID. **Neu ist ausschließlich**,
 /// was ein Entwurf zusätzlich braucht: eine eigene Abbruchformulierung
@@ -23,7 +23,7 @@ import PlanariumInput
 /// -- „Zone eingeschaltet" -- betrifft nur eine bereits vorhandene Zone;
 /// seit SICK-032c3a-K1 kann aber eine sammelnde, bereits vorhandene Zone
 /// einen (Neu-)Start hier sperren) und den relevanten Bereich
-/// (``SickPLSMonitorKit/ScanFieldFocusArea``).
+/// (``PlanariumKit/ScanFieldFocusArea``).
 public struct LearnDraftPresentation: Equatable, Sendable {
     /// Die Rolle, die eine übernommene Zone bekäme.
     public let role: ZoneRole
@@ -103,7 +103,7 @@ public struct LearnDraftPresentation: Equatable, Sendable {
     }
 
     /// **Dieselbe** Abbruchtextübersetzung wie
-    /// ``SickPLSControlCore/ZoneLearningCancellation/operatorText``, bis
+    /// ``PlanariumScannerControlCore/ZoneLearningCancellation/operatorText``, bis
     /// auf die beiden Gründe, die für einen Entwurf tatsächlich
     /// entstehen können (``startZoneLearning()``-Gegenstück: Abbruch und
     /// Verbindungsverlust) -- diese formulieren nicht von einer bereits
@@ -167,7 +167,7 @@ public struct LearnDraftPresentation: Equatable, Sendable {
     /// bereits vorhandene Zone, die eingeschaltet sein könnte (Auflage
     /// **D2** betrifft nur diesen Fall). Seit SICK-032c3a-K1 gibt es aber
     /// ``block``: Solange eine bereits vorhandene Zone sammelt, lehnt
-    /// ``SickPLSMonitorKit/ZoneEditorState/startLearnDraft(role:configuration:)``
+    /// ``PlanariumKit/ZoneEditorState/startLearnDraft(role:configuration:)``
     /// einen (Neu-)Start ab, und ``canStart`` spiegelt das.
     public var canStart: Bool { !phase.isCollecting && block == nil }
     public var canFinish: Bool { phase.isCollecting }
@@ -189,7 +189,7 @@ public struct LearnDraftPresentation: Equatable, Sendable {
 /// ``LearnDraftPresentation/canStart`` das bereits über `phase.isCollecting`.
 public enum LearnDraftBlock: Equatable, Sendable {
     /// Eine **bereits vorhandene** Zone sammelt gerade
-    /// (``SickPLSMonitorKit/ZoneEditorState/armLearn(zoneID:configuration:)``).
+    /// (``PlanariumKit/ZoneEditorState/armLearn(zoneID:configuration:)``).
     /// Höchstens ein Lernvorgang insgesamt läuft zur selben Zeit --
     /// dasselbe Gegenstück wie ``ZoneLearningBlock/learnDraftIsCollecting``.
     case zoneLearningIsCollecting(zoneID: EditableZone.ID)

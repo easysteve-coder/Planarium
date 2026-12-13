@@ -1,4 +1,4 @@
-import SickPLSCore
+import PlanariumScannerCore
 
 /// Das für die Klangerzeugung verwertbare Ergebnis **eines
 /// abgeschlossenen Lesevorgangs** (SICK-029).
@@ -58,7 +58,7 @@ public struct ScanProfileBatch: Equatable {
     /// es außerhalb dieses Moduls gar keine Entstehungsstelle gibt.
     ///
     /// **Bewusst keine validierende Fabrik** (anders als bei
-    /// `Frame.build`/`Zone.build`/`ThereminGateEvent.build`): Ein Batch
+    /// `Frame.build`/`Zone.build`/früherer Gate-Ereignis-Bau): Ein Batch
     /// **ist** das Ergebnis eines Lesevorgangs. Außerhalb von
     /// ``ScanSession`` hat er keine fachliche Herkunft, also braucht es
     /// auch keinen zweiten Weg, ihn zu bauen — und ohne zweiten Weg

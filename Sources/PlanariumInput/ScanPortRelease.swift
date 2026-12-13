@@ -1,4 +1,4 @@
-import SickPLSMacTransport
+import PlanariumScannerMacTransport
 
 /// Die Meldung „dieser Monitor hält den seriellen Port nicht mehr"
 /// (SICK-030a, Auflage **A3** aus `review-sick-030-architecture.md`).

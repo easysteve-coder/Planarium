@@ -1,5 +1,5 @@
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 import PlanariumInput
 
 /// Gemeinsame Anzeigenamen der historischen Zonen für Editor und Presetimport.

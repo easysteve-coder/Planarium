@@ -2,8 +2,8 @@ import XCTest
 import Foundation
 import PlanariumApplication
 import PlanariumDomain
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 @testable import PlanariumPresets
 
 final class PresetV5Tests: XCTestCase {
@@ -26,8 +26,8 @@ final class PresetV5Tests: XCTestCase {
     /// start setting and must continue to reencode byte-for-byte.
     func testEveryVersionedFactoryResourceReencodesWithApprovedVirtualMMKDefaults() throws {
         let library = FactoryPresetLibrary.standard
-        // 32 frozen factory files plus the controller preset added on 18.11.2026.
-        XCTAssertEqual(library.names.count, 33)
+        // 32 frozen factory files plus the controller presets of 18.11. and 21.11.2026.
+        XCTAssertEqual(library.names.count, 34)
         for name in library.names {
             let versionedBytes = try XCTUnwrap(library.data(named: name))
             let reading = try PresetDocumentReader.read(versionedBytes).get()
@@ -140,7 +140,7 @@ final class PresetV5Tests: XCTestCase {
         for version in ["true", "5.5", "null", "\"5\"", "1e30"] {
             XCTAssertEqual(PresetDocumentReader.read(Data("{\"formatVersion\":\(version)}".utf8)).failureValue, .malformedFormatVersion)
         }
-        XCTAssertEqual(PresetDocumentReader.read(Data("{\"formatVersion\":8}".utf8)).failureValue, .newerThanSupported(8))
+        XCTAssertEqual(PresetDocumentReader.read(Data("{\"formatVersion\":19}".utf8)).failureValue, .newerThanSupported(19))
         XCTAssertEqual(PresetDocumentReader.read(Data(repeating: 32, count: SpatialDocumentBudget.production.inputBytes + 1)).failureValue, .budgetExceeded(.inputBytes))
     }
     func testEveryNeutralizedOwnerFixtureAndEveryFrozenLegacyVersionImports() throws {
@@ -164,8 +164,8 @@ final class PresetV5Tests: XCTestCase {
     }
     func testEveryGeneratedFactoryAndHarmonyFileIsV5AndRoundTripsLosslessly() throws {
         let library = FactoryPresetLibrary.standard
-        // 32 frozen factory files plus the controller preset added on 18.11.2026.
-        XCTAssertEqual(library.names.count, 33)
+        // 32 frozen factory files plus the controller presets of 18.11. and 21.11.2026.
+        XCTAssertEqual(library.names.count, 34)
         for name in library.names {
             let data = try XCTUnwrap(library.data(named: name))
             let reading = try PresetDocumentReader.read(data).get()

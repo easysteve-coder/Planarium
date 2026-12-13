@@ -1,7 +1,7 @@
 @testable import PlanariumPresets
 import Foundation
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 import PlanariumDomain
 
 /// Ein Preset, **vollständig in geprüfte Domänenwerte** übersetzt. Erst

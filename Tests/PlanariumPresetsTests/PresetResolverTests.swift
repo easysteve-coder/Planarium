@@ -1,8 +1,8 @@
 @testable import LegacyPresetTestSupport
 import XCTest
 import Foundation
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 import PlanariumDomain
 @testable import PlanariumPresets
 

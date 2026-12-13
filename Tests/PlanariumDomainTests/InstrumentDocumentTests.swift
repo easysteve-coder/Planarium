@@ -1,5 +1,5 @@
 import XCTest
-import SickPLSControlCore
+import PlanariumScannerControlCore
 @testable import PlanariumDomain
 
 final class InstrumentDocumentTests: XCTestCase {

@@ -1,5 +1,5 @@
-import SickPLSCore
-import SickPLSMacTransport
+import PlanariumScannerCore
+import PlanariumScannerMacTransport
 
 public enum ScanInputEndpoint: Equatable, Sendable {
     case serialPort(path: String, baudRate: SerialPortBaudRate)

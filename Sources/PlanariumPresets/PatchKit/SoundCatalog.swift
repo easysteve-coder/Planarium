@@ -188,6 +188,72 @@ public struct SoundCatalog: Equatable, Sendable {
     /// Never overwrites an alias or a state file; the source is only read.
     public static func importState(catalog url: URL, state source: URL, alias: String, role: Role,
                                    description: String) throws -> ImportReceipt {
+        let data: Data
+        do { data = try Data(contentsOf: source) } catch { throw PatchKitError("cannot read state file \(source.path)") }
+        return try register(catalog: url, data: data, source: source, alias: alias, role: role, description: description)
+    }
+
+    /// Where a state sits in a saved Planarium preset: a channel strip (its
+    /// name or its 1-based number) and the instrument or a 1-based insert.
+    public enum PresetSlot: Equatable, Sendable { case instrument, insert(Int) }
+
+    /// Takes the state of one plug-in out of a saved Planarium preset (offline:
+    /// the preset is only read, no plug-in is loaded). The bytes are the ones
+    /// Planarium stored; they pass the same checks as a state file, and the
+    /// identity read from the state must equal the plug-in the strip names.
+    public static func importFromPreset(catalog url: URL, preset source: URL, channel: String, slot: PresetSlot, alias: String,
+                                        description: String) throws -> ImportReceipt {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: source) } catch { throw PatchKitError("cannot read preset file \(source.path)") }
+        let reading: PresetReading
+        switch PresetDocumentReader.read(bytes) {
+        case .success(let value): reading = value
+        case .failure(let error): throw PatchKitError("\(source.lastPathComponent) is not a readable Planarium preset: \(error)")
+        }
+        guard reading.includesChannel else {
+            throw PatchKitError("\(source.lastPathComponent) stores no channel strips — save the preset with its channels")
+        }
+        let strips: [InstrumentChannel]
+        do { strips = try reading.replacing(try FactoryPresetDocument.empty()).channels }
+        catch { throw PatchKitError("\(source.lastPathComponent) could not be read as a document: \(error)") }
+        let names = strips.enumerated().map { "\($0.offset + 1) \"\($0.element.name)\"" }.joined(separator: ", ")
+        let strip: InstrumentChannel
+        if let number = Int(channel) {
+            guard (1...strips.count).contains(number) else {
+                throw PatchKitError("channel \(number) does not exist — the preset has \(strips.count) channel strip(s): \(names)")
+            }
+            strip = strips[number - 1]
+        } else {
+            let matches = strips.filter { $0.name == channel }
+            guard matches.count == 1 else {
+                throw PatchKitError(matches.isEmpty ? "no channel strip is named \"\(channel)\" — the preset has: \(names)"
+                                                    : "\(matches.count) channel strips are named \"\(channel)\" — give its number instead: \(names)")
+            }
+            strip = matches[0]
+        }
+        let plugin: InstrumentPlugin, role: Role
+        switch slot {
+        case .instrument:
+            guard let instrument = strip.instrument else { throw PatchKitError("channel strip \"\(strip.name)\" has no instrument") }
+            plugin = instrument; role = .instrument
+        case .insert(let number):
+            guard (1...max(1, strip.inserts.count)).contains(number), !strip.inserts.isEmpty else {
+                throw PatchKitError("channel strip \"\(strip.name)\" has \(strip.inserts.count) effect(s); effect 1 is the first")
+            }
+            plugin = strip.inserts[number - 1].plugin; role = .effect
+        }
+        guard !plugin.state.isEmpty else {
+            throw PatchKitError("channel strip \"\(strip.name)\" stores no state for \(PatchFourCC.describe(plugin.identity)) — open the plug-in in Planarium, set the sound and save the preset again")
+        }
+        let identity = try inspect(state: plugin.state, alias: alias, role: role)
+        guard identity == plugin.identity else {
+            throw PatchKitError("the stored state belongs to \(PatchFourCC.describe(identity)) but the strip names \(PatchFourCC.describe(plugin.identity)) — not imported")
+        }
+        return try register(catalog: url, data: plugin.state, source: nil, alias: alias, role: role, description: description)
+    }
+
+    private static func register(catalog url: URL, data: Data, source: URL?, alias: String, role: Role,
+                                 description: String) throws -> ImportReceipt {
         var problems: [String] = []
         if !PatchKitText.isHandle(alias) { problems.append("alias \"\(alias)\" must be 1–48 letters, digits, '.', '_' or '-', starting with a letter or digit") }
         if !PatchKitText.isPlainText(description, maximum: PatchKitLimits.maximumDescriptionCharacters, allowEmpty: true) {
@@ -203,15 +269,13 @@ public struct SoundCatalog: Equatable, Sendable {
         guard existing.entries.count < PatchKitLimits.maximumSounds else {
             throw PatchKitError("sound catalog already lists \(PatchKitLimits.maximumSounds) sounds")
         }
-        let data: Data
-        do { data = try Data(contentsOf: source) } catch { throw PatchKitError("cannot read state file \(source.path)") }
         let identity = try inspect(state: data, alias: alias, role: role)
         let entry = Entry(alias: alias, role: role, description: description, state: "states/\(alias).plist")
         let target = try existing.stateURL(for: entry)
         guard !fileManager.fileExists(atPath: target.path) else {
             throw PatchKitError("state file \(entry.state) already exists next to the catalog — nothing was changed; choose another alias")
         }
-        if [PatchFiles.canonicalPath(target), PatchFiles.canonicalPath(url)].contains(PatchFiles.canonicalPath(source)) {
+        if let source, [PatchFiles.canonicalPath(target), PatchFiles.canonicalPath(url)].contains(PatchFiles.canonicalPath(source)) {
             throw PatchKitError("the state file must come from outside the catalog entry it creates")
         }
         do {

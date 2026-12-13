@@ -11,6 +11,7 @@ struct PlanariumHostClockStorage {
     _Atomic uint64_t generation, transport;
     _Atomic int moving;
     _Atomic double renderEpoch;
+    _Atomic uint64_t fallbacks; // render reads that kept the previous snapshot
 };
 PlanariumHostClockStorage *planarium_host_clock_create(void) {
     PlanariumHostClockStorage *c = calloc(1, sizeof(*c));
@@ -19,7 +20,7 @@ PlanariumHostClockStorage *planarium_host_clock_create(void) {
         atomic_init(&c->beat, 0); atomic_init(&c->seconds, 0);
         atomic_init(&c->previousTempo, 120);
         atomic_init(&c->generation, 0); atomic_init(&c->transport, 0); atomic_init(&c->moving, 0); }
-    if (c) atomic_init(&c->renderEpoch, NAN);
+    if (c) { atomic_init(&c->renderEpoch, NAN); atomic_init(&c->fallbacks, 0); }
     return c;
 }
 void planarium_host_clock_destroy(PlanariumHostClockStorage *c) {
@@ -29,7 +30,8 @@ void planarium_host_clock_destroy(PlanariumHostClockStorage *c) {
 int planarium_host_clock_lock_free(PlanariumHostClockStorage *c) {
     return atomic_is_lock_free(&c->owners) && atomic_is_lock_free(&c->sequence) && atomic_is_lock_free(&c->tempo) &&
         atomic_is_lock_free(&c->beat) && atomic_is_lock_free(&c->seconds) && atomic_is_lock_free(&c->previousTempo) &&
-        atomic_is_lock_free(&c->generation) && atomic_is_lock_free(&c->transport) && atomic_is_lock_free(&c->moving) && atomic_is_lock_free(&c->renderEpoch);
+        atomic_is_lock_free(&c->generation) && atomic_is_lock_free(&c->transport) && atomic_is_lock_free(&c->moving) && atomic_is_lock_free(&c->renderEpoch) &&
+        atomic_is_lock_free(&c->fallbacks);
 }
 void planarium_host_clock_reset_render_epoch(PlanariumHostClockStorage *c) { atomic_store(&c->renderEpoch, NAN); }
 // seq_cst for ALL fields makes the seqlock proof portable and TSan-clean:
@@ -52,6 +54,13 @@ static int read_clock(PlanariumHostClockStorage *c, PlanariumHostClockSnapshot *
     }
     return 0; // use this AU's previous coherent buffer; never spin on a writer
 }
+uint64_t planarium_host_clock_fallbacks(PlanariumHostClockStorage *c) {
+    return atomic_load_explicit(&c->fallbacks, memory_order_relaxed);
+}
+void planarium_host_clock_test_hold_write(PlanariumHostClockStorage *c, int open) {
+    uint64_t sequence = atomic_load(&c->sequence);
+    if (((sequence & 1) != 0) != (open != 0)) atomic_fetch_add(&c->sequence, 1);
+}
 typedef struct {
     PlanariumHostClockStorage *clock;
     PlanariumHostClockSnapshot snapshot;
@@ -60,7 +69,8 @@ typedef struct {
     int offline, pendingStart;
 } RenderContext;
 static void begin_render(RenderContext *r, const AudioTimeStamp *t) {
-    read_clock(r->clock, &r->snapshot);
+    // Only render reads count; the binding's initial read is control-side.
+    if (!read_clock(r->clock, &r->snapshot)) atomic_fetch_add_explicit(&r->clock->fallbacks, 1, memory_order_relaxed);
     double sample = t->mSampleTime;
     // Sample time is the render timeline. Host time ONLY aligns its epoch;
     // no current-time read or wall-time accumulation occurs on the render path.

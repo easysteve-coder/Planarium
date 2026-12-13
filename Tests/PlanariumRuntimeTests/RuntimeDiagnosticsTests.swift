@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 import Dispatch
 import PlanariumDomain
-import SickPLSCore
+import PlanariumScannerCore
 @testable import PlanariumRuntime
 
 final class RuntimeDiagnosticsTests: RuntimeTestCase {

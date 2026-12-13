@@ -34,9 +34,9 @@ final class TargetBoundaryTests: XCTestCase {
     // Both byName and target spellings must obey the same boundaries.
     private let allowedFixture = #"""
     {"targets":[
-      {"name":"SickPLSCore","type":"regular","dependencies":[]},
-      {"name":"PLSDeviceValues","type":"regular","dependencies":[{"target":["SickPLSCore",null]}]},
-      {"name":"PlanariumDomain","type":"regular","dependencies":[{"byName":["PLSDeviceValues",null]}]},
+      {"name":"PlanariumScannerCore","type":"regular","dependencies":[]},
+      {"name":"PlanariumScannerValues","type":"regular","dependencies":[{"target":["PlanariumScannerCore",null]}]},
+      {"name":"PlanariumDomain","type":"regular","dependencies":[{"byName":["PlanariumScannerValues",null]}]},
       {"name":"PlanariumHostClockDSP","type":"regular","dependencies":[]},
       {"name":"PlanariumRuntime","type":"regular","dependencies":[{"byName":["PlanariumDomain",null]},{"target":["PlanariumHostClockDSP",null]}]},
       {"name":"LegacyPresetTestSupport","type":"regular","path":"Tests/LegacyPresetTestSupport","dependencies":[{"byName":["PlanariumDomain",null]}]},
@@ -78,16 +78,16 @@ final class TargetBoundaryTests: XCTestCase {
         let data = Data(#"""
         {"targets":[
           {"name":"PlanariumMusicCore","type":"regular","dependencies":[]},
-          {"name":"SickPLSCore","type":"regular","dependencies":[]},
-          {"name":"PLSDeviceValues","type":"regular","dependencies":[{"target":["SickPLSCore",null]}]},
-          {"name":"PlanariumDomain","type":"regular","dependencies":[{"byName":["PLSDeviceValues",null]},{"byName":["PlanariumMusicCore",null]}]},
+          {"name":"PlanariumScannerCore","type":"regular","dependencies":[]},
+          {"name":"PlanariumScannerValues","type":"regular","dependencies":[{"target":["PlanariumScannerCore",null]}]},
+          {"name":"PlanariumDomain","type":"regular","dependencies":[{"byName":["PlanariumScannerValues",null]},{"byName":["PlanariumMusicCore",null]}]},
           {"name":"PlanariumSoundCore","type":"regular","dependencies":[{"byName":["PlanariumMusicCore",null]}]},
           {"name":"PlanariumMIDI","type":"regular","dependencies":[{"byName":["PlanariumSoundCore",null]},{"byName":["PlanariumDomain",null]}]}
         ]}
         """#.utf8)
         XCTAssertEqual(try ManifestBoundaries.violations(in: data), [
-            "PlanariumMIDI -> PlanariumDomain -> PLSDeviceValues -> SickPLSCore: transitive boundary midi -> deviceCore is forbidden",
-            "PlanariumMIDI -> PlanariumDomain -> PLSDeviceValues: transitive boundary midi -> deviceValues is forbidden",
+            "PlanariumMIDI -> PlanariumDomain -> PlanariumScannerValues -> PlanariumScannerCore: transitive boundary midi -> deviceCore is forbidden",
+            "PlanariumMIDI -> PlanariumDomain -> PlanariumScannerValues: transitive boundary midi -> deviceValues is forbidden",
             "PlanariumMIDI -> PlanariumDomain: direct boundary midi -> domain is forbidden"
         ])
     }
@@ -118,16 +118,16 @@ final class TargetBoundaryTests: XCTestCase {
     }
 
     func testManifestFixtureKeepsRXAndTypedTXBoundaries() throws {
-        for name in ["SickPLSMacTransport", "PlanariumInput"] {
+        for name in ["PlanariumScannerMacTransport", "PlanariumInput"] {
             let data = Data("""
             {"targets":[
-              {"name":"\(name)","type":"regular","dependencies":[{"target":["SickPLSActiveControl",null]}]},
-              {"name":"SickPLSActiveControl","type":"regular","dependencies":[]}
+              {"name":"\(name)","type":"regular","dependencies":[{"target":["PlanariumScannerActiveControl",null]}]},
+              {"name":"PlanariumScannerActiveControl","type":"regular","dependencies":[]}
             ]}
             """.utf8)
             let role = name == "PlanariumInput" ? "input" : "rxTransport"
             XCTAssertEqual(try ManifestBoundaries.violations(in: data), [
-                "\(name) -> SickPLSActiveControl: direct boundary \(role) -> typedTX is forbidden"
+                "\(name) -> PlanariumScannerActiveControl: direct boundary \(role) -> typedTX is forbidden"
             ])
         }
     }
@@ -135,14 +135,14 @@ final class TargetBoundaryTests: XCTestCase {
     func testManifestFixtureExceptionsAreEdgesAndDoNotHideDescendants() throws {
         let data = Data(#"""
         {"targets":[
-          {"name":"SickPLSMonitorKit","type":"regular","dependencies":[{"byName":["PlanariumInput",null]}]},
+          {"name":"PlanariumKit","type":"regular","dependencies":[{"byName":["PlanariumInput",null]}]},
           {"name":"PlanariumInput","type":"regular","dependencies":[{"byName":["PlanariumScannerUI",null]}]},
           {"name":"PlanariumScannerUI","type":"regular","dependencies":[]}
         ]}
         """#.utf8)
         XCTAssertEqual(try ManifestBoundaries.violations(in: data), [
             "PlanariumInput -> PlanariumScannerUI: direct boundary input -> scannerUI is forbidden",
-            "SickPLSMonitorKit -> PlanariumInput -> PlanariumScannerUI: transitive boundary presentation -> scannerUI is forbidden"
+            "PlanariumKit -> PlanariumInput -> PlanariumScannerUI: transitive boundary presentation -> scannerUI is forbidden"
         ])
     }
 
@@ -168,9 +168,11 @@ private enum ManifestBoundaries {
     private enum Role: String {
         case deviceCore, deviceValues, deviceModel, controlValues, rxTransport, typedTX
         case musicCore, soundCore, controllerCore, controllerInput
+        case dataMigration
         case domain, clockDSP, audioSupport, runtime, commissioning, input, audio, midi, presets
         case presentation, commissioningControl, setupControl, simulationLink, simulationBroadcast, simulationControl
         case application, scannerUI, monitorApp, setupApp, diagnosticCLI, presetTool, benchmark, benchmarkCLI
+        case patchAssistant
     }
 
     private struct Rule {
@@ -213,13 +215,15 @@ private enum ManifestBoundaries {
         let benchmark = presentation.union([.benchmark])
         // Role                 Targets                              Direct edges              Reachability ceiling
         return [
-            Rule(role: .deviceCore, targets: ["SickPLSCore"], direct: [], reachable: []),
-            Rule(role: .deviceValues, targets: ["PLSDeviceValues"], direct: core, reachable: core),
-            Rule(role: .deviceModel, targets: ["SickPLSDeviceModel"], direct: core, reachable: core),
-            Rule(role: .controlValues, targets: ["SickPLSControlCore"], direct: values, reachable: values),
-            Rule(role: .rxTransport, targets: ["SickPLSMacTransport"], direct: core, reachable: core),
-            Rule(role: .typedTX, targets: ["SickPLSActiveControl"], direct: rx, reachable: rx),
+            Rule(role: .deviceCore, targets: ["PlanariumScannerCore"], direct: [], reachable: []),
+            Rule(role: .deviceValues, targets: ["PlanariumScannerValues"], direct: core, reachable: core),
+            Rule(role: .deviceModel, targets: ["PlanariumScannerDeviceModel"], direct: core, reachable: core),
+            Rule(role: .controlValues, targets: ["PlanariumScannerControlCore"], direct: values, reachable: values),
+            Rule(role: .rxTransport, targets: ["PlanariumScannerMacTransport"], direct: core, reachable: core),
+            Rule(role: .typedTX, targets: ["PlanariumScannerActiveControl"], direct: rx, reachable: rx),
             Rule(role: .musicCore, targets: ["PlanariumMusicCore"], direct: [], reachable: []),
+            // One-time data move of the two programs: Foundation only, no project module.
+            Rule(role: .dataMigration, targets: ["PlanariumDataMigration"], direct: [], reachable: []),
             Rule(role: .domain, targets: ["PlanariumDomain"], direct: values.union(controllerSources), reachable: values.union(controllerSources)),
             Rule(role: .clockDSP, targets: ["PlanariumHostClockDSP"], direct: [], reachable: []),
             Rule(role: .audioSupport, targets: ["PlanariumFadeDSP", "PlanariumObjCCatch"], direct: [], reachable: []),
@@ -227,25 +231,27 @@ private enum ManifestBoundaries {
             Rule(role: .controllerCore, targets: ["PlanariumControllerCore"], direct: [.musicCore], reachable: controllerSources),
             Rule(role: .controllerInput, targets: ["PlanariumControllerInput"], direct: controllerSources, reachable: controllerInput),
             Rule(role: .runtime, targets: ["PlanariumRuntime"], direct: [.domain, .clockDSP, .soundCore, .controllerCore], reachable: runtime),
-            Rule(role: .commissioning, targets: ["SickPLSCommissioning"], direct: values.union(tx), reachable: commissioning),
+            Rule(role: .commissioning, targets: ["PlanariumScannerCommissioning"], direct: values.union(tx), reachable: commissioning),
             Rule(role: .input, targets: ["PlanariumInput"], direct: [.domain, .runtime, .commissioning, .deviceCore, .rxTransport], reachable: input),
             Rule(role: .audio, targets: ["PlanariumAudio"], direct: [.musicCore, .soundCore, .clockDSP, .audioSupport], reachable: audio),
             Rule(role: .midi, targets: ["PlanariumMIDI"], direct: [.musicCore, .soundCore], reachable: midi),
             Rule(role: .presets, targets: ["PlanariumPresets"], direct: [.domain, .controlValues], reachable: presets),
-            Rule(role: .presentation, targets: ["SickPLSMonitorKit"], direct: [.domain, .controlValues, .deviceCore, .rxTransport], reachable: presentation),
-            Rule(role: .commissioningControl, targets: ["SickPLSCommissioningControl"], direct: [.input, .typedTX, .commissioning, .deviceCore, .rxTransport], reachable: commissioningControl),
-            Rule(role: .setupControl, targets: ["SickPLSSetupControl"], direct: [.typedTX, .commissioning, .deviceCore, .rxTransport], reachable: setup),
-            Rule(role: .simulationLink, targets: ["SickPLSSimulationLink"], direct: core, reachable: core),
-            Rule(role: .simulationBroadcast, targets: ["SickPLSSimulationBroadcast"], direct: [.deviceCore, .deviceModel, .simulationLink], reachable: [.deviceCore, .deviceModel, .simulationLink]),
-            Rule(role: .simulationControl, targets: ["SickPLSSimulationControl"], direct: [.input, .commissioning, .deviceCore, .rxTransport, .simulationLink], reachable: simulation),
+            // Point 7: the patch assistant core knows the kit only — no audio, input, runtime or UI.
+            Rule(role: .patchAssistant, targets: ["PlanariumPatchAssistant"], direct: [.presets], reachable: presets.union([.patchAssistant])),
+            Rule(role: .presentation, targets: ["PlanariumKit"], direct: [.domain, .controlValues, .deviceCore, .rxTransport], reachable: presentation),
+            Rule(role: .commissioningControl, targets: ["PlanariumScannerCommissioningControl"], direct: [.input, .typedTX, .commissioning, .deviceCore, .rxTransport], reachable: commissioningControl),
+            Rule(role: .setupControl, targets: ["PlanariumScannerSetupControl"], direct: [.typedTX, .commissioning, .deviceCore, .rxTransport], reachable: setup),
+            Rule(role: .simulationLink, targets: ["PlanariumSimulationLink"], direct: core, reachable: core),
+            Rule(role: .simulationBroadcast, targets: ["PlanariumSimulationBroadcast"], direct: [.deviceCore, .deviceModel, .simulationLink], reachable: [.deviceCore, .deviceModel, .simulationLink]),
+            Rule(role: .simulationControl, targets: ["PlanariumSimulationControl"], direct: [.input, .commissioning, .deviceCore, .rxTransport, .simulationLink], reachable: simulation),
             Rule(role: .application, targets: ["PlanariumApplication"], direct: [.audio, .controllerInput, .domain, .input, .midi, .runtime, .controlValues, .deviceCore, .rxTransport, .presentation, .presets], reachable: application),
             Rule(role: .scannerUI, targets: ["PlanariumScannerUI"], direct: [.input, .commissioning, .commissioningControl, .controlValues, .deviceCore, .rxTransport, .presentation], reachable: scannerUI),
-            Rule(role: .monitorApp, targets: ["SickPLSMonitor"], direct: [.application, .audio, .controllerInput, .domain, .input, .midi, .presets, .runtime, .scannerUI, .commissioning, .commissioningControl, .controlValues, .deviceCore, .rxTransport, .presentation, .setupControl, .simulationControl, .simulationLink], reachable: application.union(scannerUI).union(setup).union(simulation)),
-            Rule(role: .setupApp, targets: ["SickPLSSetup"], direct: [.typedTX, .commissioning, .deviceCore, .rxTransport, .setupControl], reachable: setup),
-            Rule(role: .diagnosticCLI, targets: ["SickPLSDiagnosticCLI"], direct: tx, reachable: tx),
+            Rule(role: .monitorApp, targets: ["Planarium"], direct: [.application, .audio, .controllerInput, .domain, .input, .midi, .patchAssistant, .presets, .runtime, .scannerUI, .commissioning, .commissioningControl, .controlValues, .deviceCore, .rxTransport, .presentation, .setupControl, .simulationControl, .simulationLink, .dataMigration], reachable: application.union(scannerUI).union(setup).union(simulation).union([.patchAssistant, .dataMigration])),
+            Rule(role: .setupApp, targets: ["PlanariumScannerSetup"], direct: [.typedTX, .commissioning, .deviceCore, .rxTransport, .setupControl, .dataMigration], reachable: setup.union([.dataMigration])),
+            Rule(role: .diagnosticCLI, targets: ["PlanariumScannerDiagnosticCLI"], direct: tx, reachable: tx),
             Rule(role: .presetTool, targets: ["PlanariumPresetTool"], direct: [.domain, .presets, .controlValues], reachable: presets),
-            Rule(role: .benchmark, targets: ["SickPolarBenchmark"], direct: [.domain, .controlValues, .deviceCore, .presentation], reachable: benchmark),
-            Rule(role: .benchmarkCLI, targets: ["SickPolarBenchmarkCLI"], direct: [.controlValues, .deviceCore, .presentation, .benchmark], reachable: benchmark)
+            Rule(role: .benchmark, targets: ["PlanariumPolarBenchmark"], direct: [.domain, .controlValues, .deviceCore, .presentation], reachable: benchmark),
+            Rule(role: .benchmarkCLI, targets: ["PlanariumPolarBenchmarkCLI"], direct: [.controlValues, .deviceCore, .presentation, .benchmark], reachable: benchmark)
         ]
     }()
 
@@ -255,9 +261,9 @@ private enum ManifestBoundaries {
     }
 
     private static let exceptions: [Edge: String] = [
-        Edge(from: "SickPLSMonitorKit", to: "PlanariumInput"):
+        Edge(from: "PlanariumKit", to: "PlanariumInput"):
             "DomainExports.swift re-exports input session values for existing presentation clients; no dependency migration in this slice.",
-        Edge(from: "SickPLSSimulationControl", to: "SickPLSMonitorKit"):
+        Edge(from: "PlanariumSimulationControl", to: "PlanariumKit"):
             "NetworkScanByteStream uses MeasurementDiagnosticsRecorder; the simulation selector also consumes presentation values."
     ]
     private static let testSupport: Set<String> = ["LegacyPresetTestSupport"]

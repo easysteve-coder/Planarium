@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
-import SickPLSControlCore
-import SickPLSCore
+import PlanariumScannerControlCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 enum CompiledBudgetScenarioFixtures {

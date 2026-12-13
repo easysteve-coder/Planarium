@@ -12,6 +12,7 @@ import PlanariumSoundCore
     private var port = MIDIPortRef()
     private var endpoint = MIDIEndpointRef()
     private var virtualSource = false
+    private var virtualSourceID: Int32?
     public var onDestinationsChanged: (@MainActor () -> Void)?
     public var onDestinationLost: (@MainActor () -> Void)?
     public init() {}
@@ -63,6 +64,10 @@ import PlanariumSoundCore
                 MIDIClientDispose(client); client = 0; return .failure(.init("MIDI source could not open"))
             }
             virtualSource = true
+            var id: Int32 = 0
+            if MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &id) == noErr {
+                virtualSourceID = id; OwnMIDIEndpoints.insert(id)
+            }
             return .success(CoreMIDISendBoundary(port: 0, endpoint: endpoint, uniqueID: nil))
         }
         guard MIDIOutputPortCreate(client, "Planarium Out" as CFString, &port) == noErr else {
@@ -74,6 +79,7 @@ import PlanariumSoundCore
     }
     public func close() {
         if virtualSource, endpoint != 0 { MIDIEndpointDispose(endpoint) }
+        if let id = virtualSourceID { OwnMIDIEndpoints.remove(id); virtualSourceID = nil }
         if port != 0 { MIDIPortDispose(port) }
         if client != 0 { MIDIClientDispose(client) }
         port = 0; client = 0; endpoint = 0; virtualSource = false
@@ -126,4 +132,14 @@ public struct CoreMIDISendBoundary: MIDISendBoundary, PlannedNoteBoundary {
         let result = expectedUniqueID == nil ? MIDIReceived(endpoint, &packets) : MIDISend(port, endpoint, &packets)
         return result == noErr ? .sent : .faulted
     }
+}
+
+/// The unique ids of the virtual MIDI sources this process created (Codex 2d
+/// D): never offered as a controller input. Identity, not a display name.
+public enum OwnMIDIEndpoints {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var ids: Set<Int32> = []
+    static func insert(_ id: Int32) { lock.lock(); ids.insert(id); lock.unlock() }
+    static func remove(_ id: Int32) { lock.lock(); ids.remove(id); lock.unlock() }
+    public static func contains(_ id: Int32) -> Bool { lock.lock(); defer { lock.unlock() }; return ids.contains(id) }
 }

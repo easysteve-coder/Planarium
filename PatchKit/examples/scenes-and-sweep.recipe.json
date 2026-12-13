@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "name": "Scenes and Sweep",
+  "summary": "Two scenes: a held chord pad with a forward filter sweep (CC 74) on the same strip, then a C major scale lead. A small switch far in front changes to the next scene.",
+  "velocity": 80,
+  "channels": [
+    { "id": "pad",  "instrument": "surge.init", "effects": ["apple.delay.eagle"], "levelDb": -12 },
+    { "id": "lead", "instrument": "surge.init", "levelDb": -9 }
+  ],
+  "playArea": { "type": "rectangle", "xMinCm": -100, "xMaxCm": 100, "yMinCm": 30, "yMaxCm": 200 },
+  "regions": [
+    { "id": "chord", "label": "C major, held", "shape": { "type": "rectangle", "widthCm": 60, "heightCm": 40 },
+      "transform": { "xCm": -45, "yCm": 80 }, "notes": ["C4", "E4", "G4"], "channel": "pad", "color": "#4CAF50",
+      "play": { "kind": "notes", "transition": "hold" } },
+    { "id": "sweep", "label": "Filter forward", "shape": { "type": "rectangle", "widthCm": 60, "heightCm": 80 },
+      "transform": { "xCm": -45, "yCm": 100 }, "channel": "pad", "color": "#9C27B0",
+      "play": { "kind": "control", "target": { "cc": 74 }, "from": 0.2, "to": 0.9, "directionDegrees": 90 } },
+    { "id": "melody", "label": "Scale", "shape": { "type": "rectangle", "widthCm": 80, "heightCm": 100 },
+      "transform": { "xCm": 45, "yCm": 100 }, "channel": "lead", "color": "#FF9800",
+      "play": { "kind": "scale", "scale": "major", "from": "C4", "to": "C5", "directionDegrees": 90 } },
+    { "id": "next", "label": "Next scene", "shape": { "type": "rectangle", "widthCm": 30, "heightCm": 20 },
+      "transform": { "xCm": 0, "yCm": 185 }, "color": "#F44336", "play": { "kind": "scene", "action": "next", "dwellMs": 300 } }
+  ],
+  "scenes": [
+    { "id": "pad", "name": "Pad and sweep", "regions": ["chord", "sweep"] },
+    { "id": "lead", "name": "Lead", "regions": ["melody"] }
+  ],
+  "startScene": "pad"
+}

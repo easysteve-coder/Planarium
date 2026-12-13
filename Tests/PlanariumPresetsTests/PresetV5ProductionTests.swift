@@ -3,7 +3,7 @@ import Foundation
 import PlanariumAudio
 import PlanariumDomain
 import PlanariumInput
-import SickPLSMonitorKit
+import PlanariumKit
 @testable import PlanariumPresets
 
 @MainActor final class PresetV5ProductionTests: XCTestCase {

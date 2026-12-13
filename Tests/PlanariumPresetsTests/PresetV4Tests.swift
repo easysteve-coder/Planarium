@@ -2,8 +2,8 @@
 import PlanariumDomain
 import Foundation
 import XCTest
-import SickPLSControlCore
-import SickPLSMonitorKit
+import PlanariumScannerControlCore
+import PlanariumKit
 @testable import PlanariumPresets
 
 final class PresetV4Tests: XCTestCase {
@@ -161,9 +161,9 @@ final class PresetV4Tests: XCTestCase {
         XCTAssertFalse(model.contains("PresetCodec.encode"))
         XCTAssertTrue(model.contains("PresetDocumentReader.read"))
         XCTAssertFalse(model.contains("InstrumentPresetV4"))
-        let monitorFiles = try FileManager.default.subpathsOfDirectory(atPath: "Sources/SickPLSMonitor")
+        let monitorFiles = try FileManager.default.subpathsOfDirectory(atPath: "Sources/Planarium")
         for file in monitorFiles where file.hasSuffix(".swift") {
-            let text = try String(contentsOfFile: "Sources/SickPLSMonitor/\(file)")
+            let text = try String(contentsOfFile: "Sources/Planarium/\(file)")
             XCTAssertFalse(text.contains("InstrumentPresetV4"))
             XCTAssertFalse(text.contains("PresetDocumentCodec"))
             XCTAssertFalse(text.contains("LegacyPresetDocumentReader"))

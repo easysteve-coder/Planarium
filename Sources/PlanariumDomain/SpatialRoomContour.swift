@@ -1,6 +1,6 @@
 import Foundation
-import SickPLSCore
-import PLSDeviceValues
+import PlanariumScannerCore
+import PlanariumScannerValues
 
 /// Session room evidence, separate from the editable document and presets.
 /// Capture time is supplied; this value never reads a clock.

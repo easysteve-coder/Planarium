@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSCore
+import PlanariumScannerCore
 @testable import PlanariumApplication
 
 private final class RecordingSource: RuntimeProfileSource, @unchecked Sendable {

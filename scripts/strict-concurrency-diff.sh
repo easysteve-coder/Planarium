@@ -19,7 +19,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BASELINE=".agent_handoff/strict-concurrency-baseline.txt"
-SCRATCH="${STRICT_SCRATCH:-/tmp/sick-strict-scratch}"
+SCRATCH="${STRICT_SCRATCH:-/tmp/planarium-strict-scratch}"
 CURRENT="$(mktemp)"
 BUILD_LOG="$(mktemp)"
 

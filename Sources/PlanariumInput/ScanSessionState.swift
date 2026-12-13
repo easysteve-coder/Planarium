@@ -1,6 +1,6 @@
 import struct Foundation.Date
-import SickPLSCore
-import SickPLSMacTransport
+import PlanariumScannerCore
+import PlanariumScannerMacTransport
 import PlanariumDomain
 
 /// R supplies cumulative rejection counts even when Main coalesces read batches.
@@ -181,7 +181,7 @@ public struct ScanSessionState: Equatable, Sendable {
         }
     }
 
-    /// Ein echtes Stromende (siehe `SickPLSSerialConnection.ReadResult
+    /// Ein echtes Stromende (siehe `ScannerSerialConnection.ReadResult
     /// .reachedEndOfStream`). `unexpectedly` unterscheidet ein vom Nutzer
     /// über ``ScanSession/disconnect()`` ausgelöstes Ende (kein Fehler)
     /// von einem echten Verbindungsverlust (Fehlerzustand) -- diese

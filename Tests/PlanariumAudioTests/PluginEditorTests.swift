@@ -226,6 +226,37 @@ final class PluginEditorTests: XCTestCase {
         XCTAssertNil(instance.editor)
         XCTAssertNil(released, "Releasing the AU releases its editor")
     }
+    /// Owner crash 19.11.2026 (Cardinal → Surge XT, iMac build 1096): the
+    /// plug-in's editor objects end in an autorelease pool after its window
+    /// closed, and their teardown runs plug-in code. They must end while the
+    /// plug-in still exists; the plug-in object itself goes only afterwards.
+    @MainActor func testThePluginOutlivesItsAutoreleasedEditorObjects() throws {
+        _ = NSApplication.shared
+        let h = try Harness(); defer { h.finish() }
+        weak var weakUnit: FakeUnit?
+        var unitAliveAtEditorEnd: Bool?
+        autoreleasepool {
+            let unit = h.unit()
+            weakUnit = unit
+            unit.editorFactory = {
+                let controller = DeinitProbeController()
+                controller.view = NSView(frame: .init(x: 0, y: 0, width: 300, height: 200))
+                controller.onDeinit = { unitAliveAtEditorEnd = weakUnit != nil }
+                return AutoreleasingEditor(controller: controller)
+            }
+            h.host.apply(.init(instrument: plugin())); h.components.succeed(0, unit)
+            h.host.instrument?.openEditor(title: "Probe", offscreen: true)
+        }
+        let instance = try XCTUnwrap(h.host.instrument)
+        autoreleasepool {
+            h.host.apply(.init()); h.runtime.ack(h.runtime.acknowledgements.count - 1)
+        }
+        XCTAssertNil(instance.unit, "the instance is released at once")
+        XCTAssertEqual(unitAliveAtEditorEnd, true, "the editor objects ended before the plug-in")
+        let deadline = Date().addingTimeInterval(2)
+        while weakUnit != nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNil(weakUnit, "the plug-in ends afterwards, never kept")
+    }
     @MainActor func testInsertOffLeavesSignalPathAndRetainsStateAndOrder() throws {
         let h = try Harness(); defer { h.finish() }
         let a = UUID(), b = UUID()
@@ -383,4 +414,19 @@ final class PluginEditorTests: XCTestCase {
         XCTAssertNil(window.nativeWindow.contentViewController)
         XCTAssertNil(window.nativeWindow.contentView)
     }
+}
+
+/// An editor whose teardown leaves its controller in the autorelease pool,
+/// as AppKit does when a plug-in window closes.
+@MainActor private final class AutoreleasingEditor: PluginEditor {
+    let viewController: NSViewController
+    var controller: NSViewController? { viewController }
+    var initialSize: NSSize { .init(width: 300, height: 200) }
+    init(controller: NSViewController) { viewController = controller }
+    func observeSize(_ handler: @escaping @MainActor (NSSize) -> Void) {}
+    func stopObserving() { _ = Unmanaged.passRetained(viewController).autorelease() }
+}
+private final class DeinitProbeController: NSViewController {
+    var onDeinit: (() -> Void)?
+    deinit { onDeinit?() }
 }

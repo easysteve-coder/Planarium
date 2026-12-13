@@ -40,9 +40,12 @@ public struct InstrumentChannel: Identifiable, Codable, Equatable, Sendable {
     /// Array order is signal order.
     public var inserts: [InstrumentInsert]
     public var midiEffects: [InstrumentMIDIEffect] = []
-    /// Reserved only; -120 dB is the stored −∞ sentinel. No signal routing.
+    /// Legacy prepared values (−120 dB is the stored −∞ sentinel). Kept losslessly,
+    /// they never route a signal; real sends are `sends`.
     public var sendALevelDecibels: Double = -120
     public var sendBLevelDecibels: Double = -120
+    /// Send slots (format 18), each to the aux strip of its bus.
+    public var sends: [ChannelSend] = []
     public var levelDecibels: Double
     /// Legacy wire input only. Live routing uses InstrumentDocument.midiTarget.
     public var midiTarget: InstrumentMIDITarget?
@@ -65,9 +68,16 @@ public struct InstrumentChannel: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, color, instrument, inserts, midiEffects, sendALevelDecibels, sendBLevelDecibels, levelDecibels, midiTarget, pan, muted, soloed
+        /// Format 18 only: refused by an older format, never silently dropped.
+        case sends
+        /// Reserved for format 8 (start programs): refused until supported.
+        case startPrograms
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        if values.contains(.startPrograms) {
+            throw DecodingError.dataCorruptedError(forKey: .startPrograms, in: values, debugDescription: "unsupportedFormat8Feature")
+        }
         id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? Self.legacyID
         name = try values.decodeIfPresent(String.self, forKey: .name) ?? "Ch 1"
         color = try values.decodeIfPresent(SpatialLayerColor.self, forKey: .color) ?? .blue
@@ -76,6 +86,12 @@ public struct InstrumentChannel: Identifiable, Codable, Equatable, Sendable {
         midiEffects = try values.decodeIfPresent([InstrumentMIDIEffect].self, forKey: .midiEffects) ?? []
         sendALevelDecibels = try values.decodeIfPresent(Double.self, forKey: .sendALevelDecibels) ?? -120
         sendBLevelDecibels = try values.decodeIfPresent(Double.self, forKey: .sendBLevelDecibels) ?? -120
+        if values.contains(.sends) {
+            guard decoder.userInfo[.presetFormat18Allowed] as? Bool == true else {
+                throw DecodingError.dataCorruptedError(forKey: .sends, in: values, debugDescription: "Sends need preset format 18")
+            }
+            sends = try values.decode([ChannelSend].self, forKey: .sends)
+        }
         levelDecibels = try values.decode(Double.self, forKey: .levelDecibels)
         midiTarget = try values.decodeIfPresent(InstrumentMIDITarget.self, forKey: .midiTarget)
         pan = try values.decode(Double.self, forKey: .pan)
@@ -89,6 +105,10 @@ public struct InstrumentChannel: Identifiable, Codable, Equatable, Sendable {
         if !midiEffects.isEmpty { try values.encode(midiEffects, forKey: .midiEffects) }
         if sendALevelDecibels != -120 { try values.encode(sendALevelDecibels, forKey: .sendALevelDecibels) }
         if sendBLevelDecibels != -120 { try values.encode(sendBLevelDecibels, forKey: .sendBLevelDecibels) }
+        if !sends.isEmpty {
+            guard encoder.userInfo[.presetFormat18Allowed] as? Bool == true else { throw PresetFormat18Required("A send") }
+            try values.encode(sends, forKey: .sends)
+        }
         try values.encode(levelDecibels, forKey: .levelDecibels); try values.encode(pan, forKey: .pan)
         try values.encode(muted, forKey: .muted); try values.encode(soloed, forKey: .soloed)
     }
@@ -105,4 +125,6 @@ extension InstrumentChannel {
 public enum ChannelSetError: Error, Equatable, Sendable {
     case tooManyChannels(Int)
     case duplicateChannelID
+    /// More than 16 aux strips, or two on one bus.
+    case invalidAux
 }

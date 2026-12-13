@@ -19,7 +19,7 @@ parser.add_argument("--summary-source", type=Path, default=Path(".agent_handoff/
 args = parser.parse_args()
 OUT = args.output.resolve()
 TOOL = str(args.tool.resolve())
-owner = (Path.home() / "Library/Application Support/SickPLSMonitor/Presets").resolve()
+owner = (Path.home() / "Library/Application Support/Planarium/Presets").resolve()
 if OUT == owner or owner in OUT.parents:
     parser.error("Owner presets are read-only; choose a build/output directory")
 
@@ -45,7 +45,7 @@ def add_summaries():
             summaries[number + (1 if number >= 27 else 0)] = columns[3]
     if len(summaries) != 29:
         parser.error("Expected 29 descriptions in table B")
-    for path in sorted(OUT.glob("*.sickpreset.json")):
+    for path in sorted(OUT.glob("*.planarium.json")):
         doc = json.loads(path.read_bytes())
         match = re.match(r"(?:Harmony|Harmonie) (\d+) ", doc["name"])
         summary = summaries.get(int(match[1]), "") if match else ""
@@ -310,7 +310,7 @@ def write(name, layers, ids):
     ws["layers"] = layers
     ws["selectedLayerID"] = ids[0]
     doc["spatialWorkspace"] = ws
-    path = os.path.join(OUT, name + ".sickpreset.json")
+    path = os.path.join(OUT, name + ".planarium.json")
     Path(path).write_bytes(recipe_preset("template", json.dumps(doc, sort_keys=True).encode()))
     print(f"{name}: " + " · ".join(
         f"{l['name']} {l['routings'][0]['program']['chord']['notes']} ({len(l['polarCells'])})" for l in layers))
@@ -345,7 +345,7 @@ def write_scenes(name, layouts, scenes, switches):
     ws["layers"] = layers
     ws["selectedLayerID"] = ids[0]
     doc["spatialWorkspace"] = ws
-    path = os.path.join(OUT, name + ".sickpreset.json")
+    path = os.path.join(OUT, name + ".planarium.json")
     compiled = json.loads(recipe_preset("template", json.dumps(doc, sort_keys=True).encode()))
     compiled["document"]["scenes"] = scene_values
     compiled["document"]["currentSceneID"] = scene_values[0]["id"]
@@ -454,7 +454,7 @@ write_scenes("Harmony 30 Mode Wheel", [
 # Starter factory values use the identical compiler/importer, no second geometry.
 blank = dict(template)
 blank["name"] = "Factory 00 Blank Channel"
-(OUT / (blank["name"] + ".sickpreset.json")).write_bytes(recipe_preset("convert", json.dumps(blank).encode()))
+(OUT / (blank["name"] + ".planarium.json")).write_bytes(recipe_preset("convert", json.dumps(blank).encode()))
 mid = dict(template)
 mid["name"] = "Factory 01 MIDI Scale"
 ws = dict(template["spatialWorkspace"])
@@ -468,5 +468,5 @@ mid["spatialWorkspace"] = ws
 v6 = json.loads(recipe_preset("convert", json.dumps(mid).encode()))
 v6["document"]["channels"][0].pop("instrument", None)
 v6["document"]["channels"][0]["midiTarget"] = {"uniqueID": 0}
-(OUT / (mid["name"] + ".sickpreset.json")).write_bytes(tool("convert", data=json.dumps(v6, sort_keys=True).encode()))
+(OUT / (mid["name"] + ".planarium.json")).write_bytes(tool("convert", data=json.dumps(v6, sort_keys=True).encode()))
 add_summaries()

@@ -144,9 +144,7 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
         generation = generation.filter { after.contains($0.key) }
         triggerState = triggerState.filter { supported[$0.key] != nil }
         holdUntilNextRouting = holdUntilNextRouting.intersection(supported.keys)
-        return before.subtracting(after).sorted(by: heldOrder).map {
-            .noteOff(destination: $0.destination, channel: $0.channel, note: $0.note)
-        }
+        return releasedOffs(before: before, after: after)
     }
 
     package func ownsScheduledOff(_ command: SpatialOutputCommand) -> Bool {
@@ -352,6 +350,42 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
         return commands
     }
 
+    /// Reshapes what one routing already sounds (VARIATION): the owner keeps
+    /// its notes' destination, channel, velocity, its Hold and its entry; shared
+    /// pitches stay untouched (keep), only the difference goes Off, then On. It is
+    /// no new entry: no other owner and no other Hold is released, and a pitch
+    /// another owner still holds is neither ended nor struck twice. A routing
+    /// that sounds nothing (or on several channels, or only through toggles)
+    /// changes nothing, so a silent target never produces a note.
+    public mutating func reshape(routingID: UUID, to numbers: Set<UInt8>) -> [SpatialOutputCommand] {
+        guard !numbers.isEmpty, let current = notesByRouting[routingID], let first = current.min(by: heldOrder),
+              Set(current.map { Channel(destination: $0.destination, number: $0.channel) }).count == 1 else { return [] }
+        let desired = Set(numbers.map {
+            Held(destination: first.destination, channel: first.channel, note: SpatialPlayedNote(number: $0, velocity: first.note.velocity))
+        })
+        guard desired != current else { return [] }
+        let before = owned.union(pendingOverlap.keys)
+        notesByRouting[routingID] = desired
+        // A Hold whose key stays pressed continues its measured entry in the new
+        // shape: the next report with the varied value is no fresh Hold entry.
+        if let entry = holdEntries[routingID], case .notes(_, let transition) = entry.value {
+            var next = RoutingEvaluation(routingID: entry.routingID, target: entry.target,
+                                         value: .notes(Set(desired.map(\.note)), transition: transition), cell: entry.cell,
+                                         toggleGuardSeconds: entry.toggleGuardSeconds, commonNotes: entry.commonNotes)
+            next.displayCell = entry.displayCell
+            next.representativeDistanceSquared = entry.representativeDistanceSquared
+            next.midiDestination = entry.midiDestination
+            holdEntries[routingID] = next
+        }
+        var commands: [SpatialOutputCommand] = []
+        current.subtracting(desired).sorted(by: heldOrder).forEach { off($0, commands: &commands) }
+        desired.subtracting(current).sorted(by: heldOrder).forEach { note in
+            // The physical pitch (destination, channel, number) decides, never the velocity.
+            on(note, alreadySounding: coalescesSharedNotes && before.contains { Self.samePitch($0, note) }, commands: &commands)
+        }
+        return commands
+    }
+
     public mutating func releaseAll() -> [SpatialOutputCommand] {
         var commands: [SpatialOutputCommand] = []
         let held = owned
@@ -405,9 +439,22 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
     private mutating func removedCommands(from before: Set<Held>) -> [SpatialOutputCommand] {
         let after = owned.union(pendingOverlap.keys)
         generation = generation.filter { after.contains($0.key) }
-        return before.subtracting(after).sorted(by: heldOrder).map {
-            .noteOff(destination: $0.destination, channel: $0.channel, note: $0.note)
+        return releasedOffs(before: before, after: after)
+    }
+
+    /// The Offs of a group release. With shared-note coalescing one physical
+    /// pitch (destination, channel, number) gets at most one Off, and none while
+    /// any owner or tail still sounds it at whatever velocity.
+    private func releasedOffs(before: Set<Held>, after: Set<Held>) -> [SpatialOutputCommand] {
+        var gone = before.subtracting(after).sorted(by: heldOrder)
+        if coalescesSharedNotes {
+            var seen: [Held] = []
+            gone = gone.filter { item in
+                guard !after.contains(where: { Self.samePitch($0, item) }), !seen.contains(where: { Self.samePitch($0, item) }) else { return false }
+                seen.append(item); return true
+            }
         }
+        return gone.map { .noteOff(destination: $0.destination, channel: $0.channel, note: $0.note) }
     }
 
     /// Löst nur eine Ressourcenhälfte; die andere bleibt im Ledger und darf
@@ -470,6 +517,9 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
         guard generation[held] == expected, pendingOverlap[held] == expected,
               !owned.contains(held) else { return nil }
         pendingOverlap[held] = nil; overlapRouting[held] = nil
+        // The tail is over either way; its Off is suppressed while another
+        // owner holds the same physical pitch at another velocity.
+        guard !coalescesSharedNotes || !pitchStillSounds(held) else { return nil }
         return .noteOff(destination: destination, channel: channel, note: note)
     }
 
@@ -522,7 +572,7 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
         case .overlap(let milliseconds):
             added.sorted(by: heldOrder).forEach { on($0, alreadySounding: coalescesSharedNotes && alreadySounding.contains($0), commands: &commands) }
             removed.sorted(by: heldOrder).forEach { item in
-                guard !coalescesSharedNotes || !owned.contains(item) else { return }
+                guard !coalescesSharedNotes || !owned.contains(where: { Self.samePitch($0, item) }) else { return }
                 let next = (generation[item] ?? 0) &+ 1
                 generation[item] = next
                 pendingOverlap[item] = next
@@ -564,8 +614,22 @@ public struct NoteLedger<Cell: LedgerCell>: Sendable {
         commands.append(.noteOn(destination: note.destination, channel: note.channel, note: note.note))
     }
 
+    /// One physical MIDI pitch: a Note Off cannot tell owners apart by velocity.
+    private static func samePitch(_ a: Held, _ b: Held) -> Bool {
+        a.destination == b.destination && a.channel == b.channel && a.note.number == b.note.number
+    }
+    /// The physical pitch of `note` still sounds through someone else: an owner
+    /// at any velocity or another running overlap tail. Its Off then waits for
+    /// the last of them (one shared physical lifetime, Codex V1 B).
+    private func pitchStillSounds(_ note: Held) -> Bool {
+        owned.contains { Self.samePitch($0, note) }
+            || pendingOverlap.keys.contains { $0 != note && Self.samePitch($0, note) }
+    }
+
     private mutating func off(_ note: Held, commands: inout [SpatialOutputCommand]) {
-        guard !coalescesSharedNotes || !owned.contains(note) else { return }
+        // While another owner still holds the same physical pitch (at any
+        // velocity), its Off would end that owner's note too.
+        guard !coalescesSharedNotes || !pitchStillSounds(note) else { return }
         generation[note, default: 0] &+= 1
         pendingOverlap[note] = nil; overlapRouting[note] = nil
         commands.append(.noteOff(destination: note.destination, channel: note.channel, note: note.note))

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// A new surface as the user draws it. The cells follow from the shape; they are never part of the draft.
 public struct SurfaceDraft: Equatable, Sendable {
@@ -244,7 +244,7 @@ public enum SurfaceEditor {
             try number(minimum, maximum)
             try transformSurfaces([surfaceID], &layers) { surface in
                 try replacingRouting(routingID, in: surface) { routing in
-                    guard case .continuous(_, _, let degrees, let curve) = routing.program else { throw SurfaceEditError.routingHasNoAxis(routingID) }
+                    guard case .continuous(_, _, let degrees, let curve, _) = routing.program else { throw SurfaceEditError.routingHasNoAxis(routingID) }
                     routing.program = .continuous(minimum: minimum, maximum: maximum, directionDegrees: degrees, curve: curve)
                 }
             }

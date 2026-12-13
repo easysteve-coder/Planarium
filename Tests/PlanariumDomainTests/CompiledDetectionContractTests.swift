@@ -1,7 +1,7 @@
 import XCTest
 import PlanariumDomain
-import SickPLSCore
-import SickPLSControlCore
+import PlanariumScannerCore
+import PlanariumScannerControlCore
 
 /// D1–D9 use the compiled production entry, never the legacy workspace selector.
 final class CompiledDetectionContractTests: XCTestCase {

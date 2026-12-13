@@ -1,7 +1,7 @@
-@testable import SickPLSMonitorKit
+@testable import PlanariumKit
 import XCTest
-import SickPLSControlCore
-import SickPLSCore
+import PlanariumScannerControlCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class SpatialInstrumentEvaluatorTests: XCTestCase {

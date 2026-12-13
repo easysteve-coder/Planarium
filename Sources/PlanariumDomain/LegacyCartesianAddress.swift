@@ -1,4 +1,4 @@
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Deterministic midpoint address for Cartesian legacy cells.
 ///

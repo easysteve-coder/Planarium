@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Entscheidet ausschließlich, ob seit dem letzten echten Profil die
 /// gemeinsame Eingangsverlustgrenze überschritten wurde. Die Entscheidung

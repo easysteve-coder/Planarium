@@ -1,6 +1,6 @@
 import Foundation
-import PLSDeviceValues
-import SickPLSCore
+import PlanariumScannerValues
+import PlanariumScannerCore
 
 public struct ProfileGeometryIdentity: Equatable, Sendable {
     public let operatingMode: String
@@ -79,14 +79,20 @@ public struct DeviceLatticeSelection: Equatable, Sendable {
     /// Accepted measured carriers before entry confirmation; only used to
     /// observe exits, never to start notes or fire controls.
     public let measuredEntryHandles: [CompiledActiveCell]
+    /// The accepted contacts exactly as the Cells stage received them (each
+    /// with its measured MMK span, after Room/Beams/Groups/Core/Time). Every
+    /// contact holding a layer is found here, not only the chosen one (R4a B).
+    public let contacts: [DeviceTickMeasurement]
 
     public init(
         activeHandles: [UUID: CompiledActiveCell],
         candidateDistancesCentimeters: [UUID: Double], representative: DetectionRepresentative? = nil,
         contourMatches: Bool = true, filteredOrders: Set<Int> = [], objects: [DetectionObject] = [],
         sceneControlHandles: [CompiledActiveCell] = [], measuredEntryHandles: [CompiledActiveCell] = [],
-        confirmationProgress: [DetectionConfirmationProgress] = [], groupingEvidence: DetectionGroupingEvidence? = nil
+        confirmationProgress: [DetectionConfirmationProgress] = [], groupingEvidence: DetectionGroupingEvidence? = nil,
+        contacts: [DeviceTickMeasurement] = []
     ) {
+        self.contacts = contacts
         self.groupingEvidence = groupingEvidence
         self.confirmationProgress = confirmationProgress
         self.activeHandles = activeHandles

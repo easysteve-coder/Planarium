@@ -12,8 +12,8 @@ final class AppleOfflineAudioHostTests: XCTestCase {
     /// Explicit inventory only: instantiate and read descriptors, no graph,
     /// resource allocation, editor request, MIDI, rendering or device output.
     @MainActor func testOwnerPluginParameterInventoryWithoutAudio() async throws {
-        guard ProcessInfo.processInfo.environment["SICK_PLUGIN_INVENTORY"] == "1" else {
-            throw XCTSkip("Offline parameter inventory requires SICK_PLUGIN_INVENTORY=1")
+        guard ProcessInfo.processInfo.environment["PLANARIUM_PLUGIN_INVENTORY"] == "1" else {
+            throw XCTSkip("Offline parameter inventory requires PLANARIUM_PLUGIN_INVENTORY=1")
         }
         _ = NSApplication.shared
         let source = SystemPluginSource()
@@ -56,8 +56,8 @@ final class AppleOfflineAudioHostTests: XCTestCase {
         return condition()
     }
     @MainActor func testAppleDLSReverbDelayOfflinePresetsBypassAndSeparateEditors() throws {
-        guard ProcessInfo.processInfo.environment["SICK_REAL_AUDIO"] == "1" else {
-            throw XCTSkip("Apple-AU-Prüfstand nur durch Supervisor mit SICK_REAL_AUDIO=1; ausschließlich offline")
+        guard ProcessInfo.processInfo.environment["PLANARIUM_REAL_AUDIO"] == "1" else {
+            throw XCTSkip("Apple-AU-Prüfstand nur durch Supervisor mit PLANARIUM_REAL_AUDIO=1; ausschließlich offline")
         }
         _ = NSApplication.shared
         func apple(_ type: OSType, _ sub: OSType) -> InstrumentPlugin {

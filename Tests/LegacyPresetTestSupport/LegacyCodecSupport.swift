@@ -1,6 +1,6 @@
 import Foundation
 import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 @testable import PlanariumPresets
 
 extension PresetCodec {

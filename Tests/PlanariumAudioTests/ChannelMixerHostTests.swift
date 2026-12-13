@@ -55,6 +55,64 @@ import PlanariumDomain
             XCTAssertTrue(done); XCTAssertNil(instance.unit); XCTAssertNil(rootInstance.unit)
         }
     }
+    /// Renderdiagnose: totals of every strip, live or shutting down, and of
+    /// released instances are each added exactly once and never go back.
+    func testRenderDiagnosticsSumStripsAndKeepRemovedOnesExactlyOnce() async throws {
+        let h = try Harness(), second = UUID()
+        let channels = [InstrumentChannel(instrument: plugin()), InstrumentChannel(instrument: plugin(), id: second)]
+        try h.host.applyMixer(channels, masterLevelDecibels: 0)
+        let rootUnit = h.unit(), childUnit = h.unit()
+        h.components.succeed(0, rootUnit); h.components.succeed(1, childUnit)
+        try h.host.start()
+        rootUnit.lateNoteOns = 3; childUnit.lateNoteOns = 5
+        h.graph.invalidRenderBlocks = 1; h.graph.branches[0].invalidRenderBlocks = 2
+        XCTAssertEqual(h.host.renderDiagnostics, RenderDiagnostics(lateNoteOns: 8, clockFallbacks: 0, invalidStripBlocks: 3))
+        let child = try XCTUnwrap(h.host.host(for: second)), instance = try XCTUnwrap(child.instrument)
+        try h.host.applyMixer([channels[0]], masterLevelDecibels: 0)
+        XCTAssertEqual(h.host.renderDiagnostics.lateNoteOns, 8, "A strip shutting down still counts, once")
+        childUnit.lateNoteOns = 6
+        h.graph.branches[0].onRemove = { _ in childUnit.lateNoteOns = 7 } // last render up to the detach
+        var done = false; h.host.shutdown { done = true }
+        for index in h.runtime.acknowledgements.indices { h.runtime.ack(index) }
+        h.graph.reportFadeReached(); h.graph.branches[0].reportFadeReached()
+        let deadline = Date().addingTimeInterval(1)
+        while !done && Date() < deadline { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertTrue(done); XCTAssertNil(instance.unit)
+        XCTAssertEqual(h.host.renderDiagnostics, RenderDiagnostics(lateNoteOns: 10, clockFallbacks: 0, invalidStripBlocks: 3),
+                       "Released units and removed strips keep their final totals")
+    }
+    /// Codex P2 on 8e15cba: a whole-mixer shutdown with one active and one
+    /// already removed child keeps both counted throughout and archives each
+    /// exactly once, including a last rise up to its detach.
+    func testWholeShutdownArchivesActiveAndRemovedChildrenExactlyOnce() async throws {
+        let h = try Harness(), active = UUID()
+        let channels = [InstrumentChannel(instrument: plugin()), InstrumentChannel(instrument: plugin(), id: active),
+                        InstrumentChannel(instrument: plugin(), id: UUID())]
+        try h.host.applyMixer(channels, masterLevelDecibels: 0)
+        let units = [h.unit(), h.unit(), h.unit()]
+        for (index, unit) in units.enumerated() { h.components.succeed(index, unit) }
+        try h.host.start()
+        units[0].lateNoteOns = 1; units[1].lateNoteOns = 10; units[2].lateNoteOns = 100
+        for (index, branch) in h.graph.branches.enumerated() { branch.invalidRenderBlocks = UInt64(index + 1) * 1000 }
+        XCTAssertEqual(h.host.renderDiagnostics, RenderDiagnostics(lateNoteOns: 111, clockFallbacks: 0, invalidStripBlocks: 3000))
+        try h.host.applyMixer([channels[0], channels[1]], masterLevelDecibels: 0)
+        for branch in h.graph.branches { branch.onRemove = { instance in (instance.unit as? FakeUnit)?.lateNoteOns += 1000 } }
+        var done = false, last = h.host.renderDiagnostics
+        h.host.shutdown { done = true }
+        let deadline = Date().addingTimeInterval(1)
+        while !done && Date() < deadline {
+            for index in h.runtime.acknowledgements.indices { h.runtime.ack(index) }
+            h.graph.reportFadeReached(); for branch in h.graph.branches { branch.reportFadeReached() }
+            let now = h.host.renderDiagnostics
+            XCTAssertGreaterThanOrEqual(now.lateNoteOns, last.lateNoteOns, "Totals never fall during teardown")
+            XCTAssertGreaterThanOrEqual(now.invalidStripBlocks, last.invalidStripBlocks)
+            last = now
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertTrue(done)
+        XCTAssertEqual(h.host.renderDiagnostics, RenderDiagnostics(lateNoteOns: 2111, clockFallbacks: 0, invalidStripBlocks: 3000),
+                       "Each child with its last rise up to detach, once")
+    }
     func testLateLoadCannotResurrectRemovedStrip() throws {
         let h = try Harness(), second = UUID()
         try h.host.applyMixer([.init(), .init(instrument: plugin(), id: second)], masterLevelDecibels: 0)

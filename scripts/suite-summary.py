@@ -196,9 +196,9 @@ def execute(args):
         # Tests normally use UUID temp dirs. Keep their evidence outside the
         # tracked Owner-image directory, including OwnerRun1010's fallback.
         env = os.environ.copy()
-        env["SICK_TEST_ARTIFACT_DIR"] = str(runs / (stem + ".artifacts"))
-        env["SICK_TEST_ISOLATE_ARTIFACTS"] = "1"
-        Path(env["SICK_TEST_ARTIFACT_DIR"]).mkdir(exist_ok=True)
+        env["PLANARIUM_TEST_ARTIFACT_DIR"] = str(runs / (stem + ".artifacts"))
+        env["PLANARIUM_TEST_ISOLATE_ARTIFACTS"] = "1"
+        Path(env["PLANARIUM_TEST_ARTIFACT_DIR"]).mkdir(exist_ok=True)
         stage_start = time.monotonic()
         with stage.open("w") as output:
             status = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, env=env).returncode

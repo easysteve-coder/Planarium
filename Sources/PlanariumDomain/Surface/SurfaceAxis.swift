@@ -37,14 +37,14 @@ public enum SurfaceAxis {
     /// The program's own angle, if the program has a spatial course.
     public static func directionDegrees(of program: SpatialValueProgram) -> Double? {
         switch program {
-        case .continuous(_, _, let degrees, _), .scale(_, _, _, _, let degrees, _, _): return degrees
+        case .continuous(_, _, let degrees, _, _), .scale(_, _, _, _, let degrees, _, _): return degrees
         case .constant, .randomScale, .chord, .singleNote, .programChange: return nil
         }
     }
 
     public static func replacingDirection(of program: SpatialValueProgram, with degrees: Double) -> SpatialValueProgram {
         switch program {
-        case let .continuous(minimum, maximum, _, curve):
+        case let .continuous(minimum, maximum, _, curve, _):
             return .continuous(minimum: minimum, maximum: maximum, directionDegrees: degrees, curve: curve)
         case let .scale(root, low, high, scale, _, ascending, transition):
             return .scale(rootMIDINote: root, lowestMIDINote: low, highestMIDINote: high, scale: scale,
@@ -56,7 +56,7 @@ public enum SurfaceAxis {
     /// Swaps the end that is low and the end that is high. A CC turns by half a turn; a scale flips `ascending`.
     public static func reversed(_ program: SpatialValueProgram) -> SpatialValueProgram {
         switch program {
-        case let .continuous(minimum, maximum, degrees, curve):
+        case let .continuous(minimum, maximum, degrees, curve, _):
             return .continuous(minimum: minimum, maximum: maximum, directionDegrees: degrees > 0 ? degrees - 180 : degrees + 180, curve: curve)
         case let .scale(root, low, high, scale, degrees, ascending, transition):
             return .scale(rootMIDINote: root, lowestMIDINote: low, highestMIDINote: high, scale: scale,
@@ -76,7 +76,7 @@ public enum SurfaceAxis {
     /// turn away from `directionDegrees`.
     public static func risesAgainstDirection(_ program: SpatialValueProgram) -> Bool {
         switch program {
-        case .continuous(let minimum, let maximum, _, _): return maximum < minimum
+        case .continuous(let minimum, let maximum, _, _, _): return maximum < minimum
         case .scale(_, _, _, _, _, let ascending, _): return !ascending
         default: return false
         }

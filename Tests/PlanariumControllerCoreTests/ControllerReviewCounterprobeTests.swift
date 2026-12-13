@@ -8,8 +8,8 @@ final class ControllerReviewCounterprobeTests: XCTestCase {
     private let session = UUID(uuidString: "C0000000-0000-0000-0000-0000000000B2")!
     private var sequence: UInt64 = 0
 
-    private func compiled(_ assignments: [ControllerAssignment], sum: Int32? = nil, established: [OutputClaim] = []) throws -> CompiledControllerLayout {
-        try CompiledControllerLayout(.init(assignments: assignments), source: .controller(0), sumEndpoint: sum, established: established)
+    private func compiled(_ assignments: [ControllerLayer], sum: Int32? = nil, established: [OutputClaim] = []) throws -> CompiledControllerLayout {
+        try CompiledControllerLayout(.init(layers: assignments), source: .controller(0), sumEndpoint: sum, established: established)
     }
     private func connected(_ layout: CompiledControllerLayout) -> ControllerEngine {
         var engine = ControllerEngine()
@@ -23,11 +23,11 @@ final class ControllerReviewCounterprobeTests: XCTestCase {
         return engine.apply(.state(session: session, sequence: sequence, time: time, state))
     }
     private func note(_ element: ControllerElement, _ number: Int, velocity: UInt8 = 90, transition: SpatialNoteTransition = .retrigger,
-                      target: SpatialRoutingTarget? = nil) -> ControllerAssignment {
+                      target: SpatialRoutingTarget? = nil) -> ControllerLayer {
         .init(name: element.displayName, color: .blue, element: element,
               routing: .init(target: target ?? .audioUnitNote(channel: 0, stripID: strip), program: .singleNote(note: number, velocity: velocity, transition: transition)))
     }
-    private func sustain(endpoint: Int32? = nil, element: ControllerElement = .l1) -> ControllerAssignment {
+    private func sustain(endpoint: Int32? = nil, element: ControllerElement = .l1) -> ControllerLayer {
         .init(name: "Sustain", color: .green, element: element, routing: .init(target: .midiCC(channel: 0, controller: 64), program: .constant(1)),
               midiEndpointID: endpoint)
     }
@@ -43,16 +43,16 @@ final class ControllerReviewCounterprobeTests: XCTestCase {
 
     // 2 · The class of the target is the class of what is sent.
     func testProgramChangeOnAControllerTargetAndAliasedControllerNumbersAreRefused() {
-        let pc = ControllerAssignment(name: "PC", color: .blue, element: .cross,
+        let pc = ControllerLayer(name: "PC", color: .blue, element: .cross,
                                       routing: .init(target: .midiCC(channel: 0, controller: 74), program: .programChange(.init(program: 5))))
         XCTAssertThrowsError(try compiled([pc])) { XCTAssertEqual($0 as? ControllerLayoutError, .unsupportedTarget(assignmentID: pc.id)) }
-        let alias = ControllerAssignment(name: "128", color: .blue, element: .cross,
+        let alias = ControllerLayer(name: "128", color: .blue, element: .cross,
                                          routing: .init(target: .midiCC(channel: 0, controller: 128), program: .constant(1)))
         XCTAssertThrowsError(try compiled([alias])) { XCTAssertEqual($0 as? ControllerLayoutError, .invalidNumber(assignmentID: alias.id)) }
-        let channel = ControllerAssignment(name: "Ch17", color: .blue, element: .cross,
+        let channel = ControllerLayer(name: "Ch17", color: .blue, element: .cross,
                                            routing: .init(target: .midiNote(channel: 16), program: .singleNote(note: 60, velocity: 90, transition: .retrigger)))
         XCTAssertThrowsError(try compiled([channel]))
-        let layerControl = ControllerAssignment(name: "Release", color: .blue, element: .cross,
+        let layerControl = ControllerLayer(name: "Release", color: .blue, element: .cross,
                                                 routing: .init(target: .releaseLayer(layerID: UUID()), program: .constant(1)))
         XCTAssertThrowsError(try compiled([layerControl]), "layer controls are not playable from a controller")
     }
@@ -103,9 +103,9 @@ final class ControllerReviewCounterprobeTests: XCTestCase {
     }
 
     func testTriggerReturnsToItsMinimumAndAStickBendToTheCentre() throws {
-        let filter = ControllerAssignment(name: "Filter", color: .orange, element: .r2,
+        let filter = ControllerLayer(name: "Filter", color: .orange, element: .r2,
             routing: .init(target: .midiCC(channel: 0, controller: 74), program: .continuous(minimum: 0.2, maximum: 1, directionDegrees: 0, curve: .linear)))
-        let bend = ControllerAssignment(name: "Bend", color: .purple, element: .leftStick,
+        let bend = ControllerLayer(name: "Bend", color: .purple, element: .leftStick,
             routing: .init(target: .midiPitchBend(channel: 1), program: .continuous(minimum: 0, maximum: 1, directionDegrees: 90, curve: .linear)))
         var engine = connected(try compiled([filter, bend]))
         _ = report(&engine, .init(values: [.r2: 0.9], positions: [.leftStick: .init(x: 0, y: 0.9)]), at: 0.1)
@@ -162,7 +162,7 @@ final class ControllerReviewCounterprobeTests: XCTestCase {
     }
 
     func testAudioReleaseReturnsThePadsControlsOnThatStrip() throws {
-        let pressure = ControllerAssignment(name: "Pressure", color: .orange, element: .r2,
+        let pressure = ControllerLayer(name: "Pressure", color: .orange, element: .r2,
             routing: .init(target: .audioUnitChannelPressure(channel: 0, stripID: strip), program: .continuous(minimum: 0, maximum: 1, directionDegrees: 0, curve: .linear)))
         var engine = connected(try compiled([pressure]))
         _ = report(&engine, .init(values: [.r2: 0.8]), at: 0.1)

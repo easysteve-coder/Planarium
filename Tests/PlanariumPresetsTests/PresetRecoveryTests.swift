@@ -1,5 +1,5 @@
 import Combine
-import SickPLSControlCore
+import PlanariumScannerControlCore
 import Foundation
 import XCTest
 import PlanariumDomain
@@ -70,6 +70,53 @@ import PlanariumDomain
         XCTAssertEqual(restarted.lastLoadedName, "Saved")
         XCTAssertEqual(restarted.draftSummary, "Latest successful save")
         XCTAssertNotEqual(restarted.notice, "Recovered – not saved")
+        recovery.flush()
+    }
+    /// Owner 21.11.2026: "Don't Save" on quit must not bring the same unsaved
+    /// state back on every start (which then asked again on every quit).
+    func testDontSaveOnQuitEndsTheRecoveryForGood() throws {
+        let h = PresetHarness(); defer { h.removeDirectory() }
+        let defaults = UserDefaults(suiteName: "RecoveryQuit-\(UUID())")!
+        let url = h.directory.appendingPathComponent("Recovery.json"), recovery = PresetRecoveryStore(url: url)
+        h.presets.configureRecovery(defaults: defaults, store: recovery)
+        h.presets.draftName = "Saved"; XCTAssertTrue(h.presets.save())
+        h.presets.recoveryNow = { Date().addingTimeInterval(60) }
+        h.presets.draftSummary = "Unsaved"; h.presets.noteRecoveryChange()
+        h.presets.captureRecoveryIfNeeded(now: .distantFuture); recovery.flush()
+        XCTAssertNotNil(try recovery.read(), "a forced end now would recover it")
+        let crashed = PresetControlModel(store: h.store, documentOwner: h.root.document, factoryPresets: .empty)
+        crashed.configureRecovery(defaults: defaults, store: recovery); crashed.restoreStartup()
+        XCTAssertTrue(crashed.isRecovered)
+        XCTAssertEqual(crashed.terminationPrompt, .save(name: "Saved"))
+        XCTAssertEqual(crashed.resolveTermination(.discard), .terminate)
+        XCTAssertNil(try recovery.read(), "removed before the app ends")
+        let next = PresetControlModel(store: h.store, documentOwner: h.root.document, factoryPresets: .empty)
+        next.configureRecovery(defaults: defaults, store: recovery); next.restoreStartup()
+        XCTAssertFalse(next.isRecovered)
+        XCTAssertEqual(next.lastLoadedName, "Saved")
+        XCTAssertEqual(next.terminationPrompt, .none, "an untouched start quits without asking")
+    }
+
+    /// Codex BEENDEN A: a snapshot queued before "Don't Save" that lands after
+    /// the deletion (then the process ends) is invalid on the next start.
+    func testALateSnapshotAfterDontSaveCannotComeBack() throws {
+        let h = PresetHarness(); defer { h.removeDirectory() }
+        let defaults = UserDefaults(suiteName: "RecoveryQuitRace-\(UUID())")!
+        let url = h.directory.appendingPathComponent("Recovery.json"), recovery = PresetRecoveryStore(url: url)
+        h.presets.configureRecovery(defaults: defaults, store: recovery)
+        h.presets.draftName = "Saved"; XCTAssertTrue(h.presets.save())
+        h.presets.recoveryNow = { Date().addingTimeInterval(60) }
+        h.presets.draftSummary = "Unsaved"; h.presets.noteRecoveryChange()
+        h.presets.captureRecoveryIfNeeded(now: .distantFuture); recovery.flush()
+        let lateBytes = try XCTUnwrap(recovery.read()?.data)
+        XCTAssertEqual(h.presets.resolveTermination(.discard), .terminate)
+        // The crash cutpoint: the old write lands after the deletion, with a newer file date.
+        try lateBytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(3600)], ofItemAtPath: url.path)
+        let next = PresetControlModel(store: h.store, documentOwner: h.root.document, factoryPresets: .empty)
+        next.configureRecovery(defaults: defaults, store: recovery); next.restoreStartup()
+        XCTAssertFalse(next.isRecovered, "its generation was invalidated")
+        XCTAssertEqual(next.lastLoadedName, "Saved")
         recovery.flush()
     }
     private func waitForScene(_ harness: PresetHarness, _ id: UUID) async throws {

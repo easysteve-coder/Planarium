@@ -5,9 +5,11 @@ import PlanariumSoundCore
 public struct PanicFootswitchTrigger: Codable, Equatable, Sendable {
     public let status: UInt8
     public let number: UInt8
+    /// A note-on, a controller at 64 or above, or a program change (a press
+    /// without a release; every repetition fires, also by running status).
     public init?(status: UInt8, number: UInt8, value: UInt8) {
         guard number < 128, value < 128,
-              (status & 0xf0 == 0x90 && value > 0) || (status & 0xf0 == 0xb0 && value >= 64) else { return nil }
+              (status & 0xf0 == 0x90 && value > 0) || (status & 0xf0 == 0xb0 && value >= 64) || status & 0xf0 == 0xc0 else { return nil }
         self.status = status; self.number = number
     }
 }
@@ -54,7 +56,8 @@ public final class PanicFootswitchInput: @unchecked Sendable {
             let count = status & 0xf0 == 0xc0 || status & 0xf0 == 0xd0 ? 1 : 2
             guard data.count == count else { continue }
             defer { data.removeAll(keepingCapacity: true) }
-            guard count == 2, let candidate = PanicFootswitchTrigger(status: status, number: data[0], value: data[1]) else { continue }
+            guard count == 2 || status & 0xf0 == 0xc0,
+                  let candidate = PanicFootswitchTrigger(status: status, number: data[0], value: count == 2 ? data[1] : 127) else { continue }
             if learning {
                 trigger = candidate; learning = false; changed(candidate, false)
             } else if candidate == trigger {
@@ -99,17 +102,30 @@ public final class PanicFootswitchInput: @unchecked Sendable {
                 guard self.input.isCurrent(trigger) else { return }
                 self.trigger = trigger; self.learning = false
                 self.defaults.set(try? JSONEncoder().encode(trigger), forKey: "panicFootswitch.trigger")
+                self.onTriggerChange?()
             }
         }
         observation = sourceChanges? { [weak self] in Task { @MainActor in self?.reconnect() } }
         reconnect()
     }
+    /// Called synchronously whenever the input or the trigger changes, and on
+    /// a new input BEFORE it is armed: a MIDI controller source on that input
+    /// reserves the trigger before the first press can reach both (Codex 2d B).
+    public var onTriggerChange: (@MainActor () -> Void)?
     public func selectSource(_ id: Int32) {
-        sourceID = id; defaults.set(Int(id), forKey: "panicFootswitch.source"); reconnect()
+        sourceID = id; defaults.set(Int(id), forKey: "panicFootswitch.source")
+        // The old input is disarmed first: a music route on it may open
+        // unreserved inside the hook and must never meet a live old Panic.
+        generation &+= 1
+        input.invalidate()
+        source?.close(); source = nil; available = false
+        onTriggerChange?()
+        reconnect()
     }
     public func learn() { guard sourceID != 0, !closed else { return }; learning = true; configureInput() }
     public func clear() {
         trigger = nil; learning = false; defaults.removeObject(forKey: "panicFootswitch.trigger"); configureInput()
+        onTriggerChange?()
     }
     private func configureInput() { input.configure(trigger: trigger, learning: learning, enabled: available) }
     private func reconnect() {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import PlanariumApplication
 import PlanariumDomain
-import SickPLSMonitorKit
+import PlanariumKit
 
 @MainActor final class SurfaceEditApplicationTests: XCTestCase {
     func testSurfaceEditsCommitOnceUndoCleanlyAndRejectWithoutTrace() throws {

@@ -57,6 +57,7 @@ public struct PresetReading {
             if !value.includesChannel {
                 next.channels = live.channels
                 next.masterLevelDecibels = live.masterLevelDecibels
+                next.auxChannels = live.auxChannels
                 next.midiTarget = live.midiTarget
             }
         case .legacy(let reading):
@@ -81,8 +82,9 @@ public struct PresetReading {
             }
             // Legacy formats carry no controller assignments; the preset replaces the instrument.
             next.controller = .empty
+            next.midiControllers = []
             next = try LegacyChannelMigration.applying(to: next)
-            if !includesChannel { next.channels = live.channels; next.masterLevelDecibels = live.masterLevelDecibels }
+            if !includesChannel { next.channels = live.channels; next.masterLevelDecibels = live.masterLevelDecibels; next.auxChannels = live.auxChannels }
         }
         next.spatial = try next.spatial.normalizingUnsupportedToggles()
         next.detection.roomContour = live.detection.roomContour
@@ -98,8 +100,19 @@ public enum PresetDocumentReader {
         guard let raw = root["formatVersion"] else { return .failure(.missingFormatVersion) }
         guard let version = PresetDocumentCodec.exactJSONInteger(raw) else { return .failure(.malformedFormatVersion) }
         guard version >= 1 else { return .failure(.unsupportedVersion(version)) }
-        guard version <= 7 else { return .failure(.newerThanSupported(version)) }
+        guard version <= 18 else { return .failure(.newerThanSupported(version)) }
         do {
+            if version == 18 { return .success(PresetReading(try PresetV18Codec.decode(data), version: 18)) }
+            if version == 17 { return .success(PresetReading(try PresetV17Codec.decode(data), version: 17)) }
+            if version == 16 { return .success(PresetReading(try PresetV16Codec.decode(data), version: 16)) }
+            if version == 15 { return .success(PresetReading(try PresetV15Codec.decode(data), version: 15)) }
+            if version == 14 { return .success(PresetReading(try PresetV14Codec.decode(data), version: 14)) }
+            if version == 13 { return .success(PresetReading(try PresetV13Codec.decode(data), version: 13)) }
+            if version == 12 { return .success(PresetReading(try PresetV12Codec.decode(data), version: 12)) }
+            if version == 11 { return .success(PresetReading(try PresetV11Codec.decode(data), version: 11)) }
+            if version == 10 { return .success(PresetReading(try PresetV10Codec.decode(data), version: 10)) }
+            if version == 9 { return .success(PresetReading(try PresetV9Codec.decode(data), version: 9)) }
+            if version == 8 { return .success(PresetReading(try PresetV8Codec.decode(data), version: 8)) }
             if version == 7 { return .success(PresetReading(try PresetV7Codec.decode(data), version: 7)) }
             if version == 6 { return .success(PresetReading(try PresetV6Codec.decode(data))) }
             if version == 5 {

@@ -1,6 +1,6 @@
 import XCTest
-import SickPLSControlCore
-import SickPLSCore
+import PlanariumScannerControlCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class CompiledBudgetSmokeTests: XCTestCase {
@@ -77,7 +77,7 @@ final class CompiledBudgetSmokeTests: XCTestCase {
             $0.value != 8191
         }.count, 0)
 
-        for path in ["Sources/SickPLSMonitor", "Sources/PlanariumPresets"] {
+        for path in ["Sources/Planarium", "Sources/PlanariumPresets"] {
             for file in try FileManager.default.subpathsOfDirectory(atPath: path) where file.hasSuffix(".swift") {
                 let source = try String(contentsOfFile: "\(path)/\(file)", encoding: .utf8)
                 XCTAssertFalse(source.contains("CompiledBudgetScenarioFixtures"), "\(path)/\(file)")

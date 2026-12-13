@@ -15,10 +15,15 @@ final class DetectionStagePresetRegressionTests: XCTestCase {
         for directory in [root.appendingPathComponent("Sources/PlanariumPresets/Resources"),
                           root.appendingPathComponent("Tests/PlanariumPresetsTests/Fixtures/Owner")] {
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .filter { $0.lastPathComponent.hasSuffix(".planarium.json") || $0.deletingLastPathComponent().lastPathComponent == "Owner" && $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
             // The frozen hashes cover the files that existed at the freeze;
             // later factory presets are pinned by their own tests.
-            for file in files where file.lastPathComponent != "\(FactoryPresetDocument.controllerFirstNotesName).sickpreset.json" {
+            let later = [FactoryPresetDocument.controllerFirstNotesName, FactoryPresetDocument.diatonicDuoName].map { "\($0).planarium.json" }
+            for file in files where !later.contains(file.lastPathComponent) {
+                // The frozen hashes name each file as it was called at the freeze
+                // (`.sickpreset.json`); the renamed resources keep bytes and identity.
+                let frozenName = file.lastPathComponent.hasSuffix(".planarium.json")
+                    ? String(file.lastPathComponent.dropLast(".planarium.json".count)) + ".sickpreset.json" : file.lastPathComponent
                 let data = try Data(contentsOf: file)
                 let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                 let version = try XCTUnwrap(object["formatVersion"] as? Int)
@@ -28,7 +33,7 @@ final class DetectionStagePresetRegressionTests: XCTestCase {
                             let bytes = try JSONSerialization.data(withJSONObject: object)
                             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                             let new = try encoder.encode(JSONDecoder().decode(DetectionConfiguration.self, from: bytes))
-                            configurationEvidence.append(Data(file.lastPathComponent.utf8)); configurationEvidence.append(new)
+                            configurationEvidence.append(Data(frozenName.utf8)); configurationEvidence.append(new)
                         }
                         for key in object.keys.sorted() { try compareConfigurations(object[key]!) }
                     } else if let array = node as? [Any] { for value in array { try compareConfigurations(value) } }
@@ -67,10 +72,10 @@ final class DetectionStagePresetRegressionTests: XCTestCase {
                     // as a separate proof that no other wire content changed.
                     historical.document.editorGrid = .quarterMeter
                     historicalEncoding = try PresetV6Codec.encode(historical)
-                    factoryEvidence.append(Data(file.lastPathComponent.utf8)); factoryEvidence.append(factoryBaseline)
-                    historicalFactoryEvidence.append(Data(file.lastPathComponent.utf8)); historicalFactoryEvidence.append(historicalEncoding)
+                    factoryEvidence.append(Data(frozenName.utf8)); factoryEvidence.append(factoryBaseline)
+                    historicalFactoryEvidence.append(Data(frozenName.utf8)); historicalFactoryEvidence.append(historicalEncoding)
                 }
-                evidence.append(Data(file.lastPathComponent.utf8)); evidence.append(historicalEncoding)
+                evidence.append(Data(frozenName.utf8)); evidence.append(historicalEncoding)
                 total += 1
             }
         }

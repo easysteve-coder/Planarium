@@ -168,3 +168,11 @@ public extension SpatialRoutingTarget {
         return stripID.map { id in channels.contains { $0.id == id } } ?? true
     }
 }
+
+extension InstrumentChannel {
+    /// Strips that carry an arpeggiator (bypassed or not: it can be switched on
+    /// live). A chord variation never targets their notes (VARIATION V2).
+    public static func arpeggiated(_ channels: [InstrumentChannel]) -> Set<UUID> {
+        Set(channels.filter { $0.midiEffects.contains { $0.kind == .arpeggiator } }.map(\.id))
+    }
+}

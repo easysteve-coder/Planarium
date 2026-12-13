@@ -1,6 +1,6 @@
 import Foundation
 import PlanariumControllerCore
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// Document-owner permissions shared by authoring and preset entry points.
 public enum InstrumentAction: CaseIterable, Sendable {
@@ -50,7 +50,12 @@ public struct InstrumentDocument: Codable, Equatable, Sendable {
     public var revision: SpatialDocumentRevision
     public var beatsPerMinute: Double = 120
     /// Game controller assignments of this instrument; written only when not empty.
-    public var controller: ControllerLayout = .empty
+    public var controller: ControllerDocument = .empty
+    /// MIDI controller sources (format 8), in playing order; written only when not empty.
+    /// Which device plays a source is bound locally, never stored here.
+    public var midiControllers: [MIDIControllerLayout] = []
+    /// Return strips of the buses (format 18), in mixer order; written only when not empty.
+    public var auxChannels: [AuxChannel] = []
 
     public init(spatial: SpatialDocument, detection: DetectionConfiguration = .ownerDefaults,
                 channel: InstrumentChannel = .init(), revision: SpatialDocumentRevision,
@@ -76,9 +81,15 @@ public struct InstrumentDocument: Codable, Equatable, Sendable {
     // values remain readable and are deliberately ignored.
     private enum CodingKeys: String, CodingKey {
         case spatial, detection, channel, channels, masterLevelDecibels, midiTarget, revision, roomFilter, editorGrid, channelName, channelColor, scenes, currentSceneID, beatsPerMinute, controller
+        /// Format 8 only: refused by an older format, never silently dropped.
+        case midiControllers
+        /// Format 18 only.
+        case auxChannels
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        midiControllers = try Self.decodeMIDIControllers(values, key: .midiControllers, userInfo: decoder.userInfo)
+        auxChannels = try Self.decodeAuxChannels(values, key: .auxChannels, userInfo: decoder.userInfo)
         spatial = try values.decode(SpatialDocument.self, forKey: .spatial)
         detection = try values.decode(DetectionConfiguration.self, forKey: .detection)
         _ = try values.decodeIfPresent(SpatialRoomContourConfiguration.self, forKey: .roomFilter)
@@ -104,7 +115,7 @@ public struct InstrumentDocument: Codable, Equatable, Sendable {
         currentSceneID = scenes.contains(where: { $0.id == decodedScene }) ? decodedScene : nil
         revision = try values.decode(SpatialDocumentRevision.self, forKey: .revision)
         beatsPerMinute = try values.decodeIfPresent(Double.self, forKey: .beatsPerMinute) ?? 120
-        controller = try values.decodeIfPresent(ControllerLayout.self, forKey: .controller) ?? .empty
+        controller = try values.decodeIfPresent(ControllerDocument.self, forKey: .controller) ?? .empty
     }
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -119,8 +130,41 @@ public struct InstrumentDocument: Codable, Equatable, Sendable {
         try values.encodeIfPresent(currentSceneID, forKey: .currentSceneID)
         if beatsPerMinute != 120 { try values.encode(beatsPerMinute, forKey: .beatsPerMinute) }
         if controller != .empty { try values.encode(controller, forKey: .controller) }
+        try Self.encodeMIDIControllers(midiControllers, into: &values, key: .midiControllers, userInfo: encoder.userInfo)
+        try Self.encodeAuxChannels(auxChannels, into: &values, key: .auxChannels, userInfo: encoder.userInfo)
     }
 
+    /// Shared by the document and the preset wire: present only in format 18.
+    public static func decodeAuxChannels<K: CodingKey>(_ values: KeyedDecodingContainer<K>, key: K,
+                                                      userInfo: [CodingUserInfoKey: Any]) throws -> [AuxChannel] {
+        guard values.contains(key) else { return [] }
+        guard userInfo[.presetFormat18Allowed] as? Bool == true else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "Aux channels need preset format 18")
+        }
+        return try values.decode([AuxChannel].self, forKey: key)
+    }
+    public static func encodeAuxChannels<K: CodingKey>(_ aux: [AuxChannel], into values: inout KeyedEncodingContainer<K>,
+                                                      key: K, userInfo: [CodingUserInfoKey: Any]) throws {
+        guard !aux.isEmpty else { return }
+        guard userInfo[.presetFormat18Allowed] as? Bool == true else { throw PresetFormat18Required("An aux channel") }
+        try values.encode(aux, forKey: key)
+    }
+
+    /// Shared by the document and the preset wire: present only in format 8.
+    public static func decodeMIDIControllers<K: CodingKey>(_ values: KeyedDecodingContainer<K>, key: K,
+                                                          userInfo: [CodingUserInfoKey: Any]) throws -> [MIDIControllerLayout] {
+        guard values.contains(key) else { return [] }
+        guard userInfo[.presetFormat8Allowed] as? Bool == true else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "midiControllersNeedFormat8")
+        }
+        return try values.decode([MIDIControllerLayout].self, forKey: key)
+    }
+    public static func encodeMIDIControllers<K: CodingKey>(_ layouts: [MIDIControllerLayout], into values: inout KeyedEncodingContainer<K>,
+                                                          key: K, userInfo: [CodingUserInfoKey: Any]) throws {
+        guard !layouts.isEmpty else { return }
+        guard userInfo[.presetFormat8Allowed] as? Bool == true else { throw PresetFormat8Required("A MIDI controller source") }
+        try values.encode(layouts, forKey: key)
+    }
 }
 
 public enum InstrumentCompiler {
@@ -162,6 +206,28 @@ public enum InstrumentCompiler {
             activeLayerIDs: document.spatial.activeRuntimeIDs)
     }
     /// Cheap scalar/identity checks shared by edits that retain the musical index.
+    /// At most 8 sends per playing strip, each to the existing aux strip of its bus and
+    /// at most one per bus; at most 16 aux strips with distinct ids and buses.
+    static func validateBuses(_ document: InstrumentDocument) throws {
+        let aux = document.auxChannels
+        func level(_ value: Double) -> Bool { value.isFinite && (-120...InstrumentChannel.maximumLevelDecibels).contains(value) }
+        let auxBuses = Set(aux.map(\.bus))
+        let channelIDs = Set(document.channels.map(\.id))
+        guard aux.count <= AuxChannel.maximumCount, Set(aux.map(\.id)).count == aux.count, auxBuses.count == aux.count,
+              aux.allSatisfy({ item in
+                  AuxChannel.busRange.contains(item.bus) && level(item.levelDecibels)
+                      && item.pan.isFinite && (-1...1).contains(item.pan)
+                      && Set(item.inserts.map(\.id)).count == item.inserts.count && !channelIDs.contains(item.id)
+              }),
+              document.channels.allSatisfy({ channel in
+                  channel.sends.count <= ChannelSend.maximumPerChannel
+                      && Set(channel.sends.map(\.id)).count == channel.sends.count
+                      && Set(channel.sends.map(\.bus)).count == channel.sends.count
+                      && channel.sends.allSatisfy { auxBuses.contains($0.bus) && level($0.levelDecibels) }
+              }) else {
+            throw CompiledInstrumentError.invalidBusRouting
+        }
+    }
     public static func validateSettings(_ document: InstrumentDocument) throws {
         guard Tempo.isValid(document.beatsPerMinute) else { throw CompiledInstrumentError.invalidTempo }
         try LegacyLatticeMigration.validateEditorGrid(document.editorGrid)
@@ -195,6 +261,7 @@ public enum InstrumentCompiler {
         }) else {
             throw CompiledInstrumentError.invalidMIDIEffects
         }
+        try validateBuses(document)
         guard document.masterLevelDecibels.isFinite, document.masterLevelDecibels <= InstrumentChannel.maximumLevelDecibels,
               document.channels.allSatisfy({ $0.sendALevelDecibels.isFinite && (-120...6).contains($0.sendALevelDecibels) && $0.sendBLevelDecibels.isFinite && (-120...6).contains($0.sendBLevelDecibels) && $0.levelDecibels.isFinite && $0.levelDecibels <= InstrumentChannel.maximumLevelDecibels && $0.pan.isFinite && (-1...1).contains($0.pan) }) else {
             throw CompiledInstrumentError.invalidChannelLevel

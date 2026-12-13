@@ -1,7 +1,7 @@
-@testable import SickPLSMonitorKit
+@testable import PlanariumKit
 import XCTest
 @testable import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 final class SpatialInstrumentWorkspaceTests: XCTestCase {
     func testNewWorkspaceUsesTwentyFiveCentimeterGridAndOffersOnlyProductSizes() {

@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 /// M-1a: Übersetzt eine alte Polaradresse in die Menge der neuen
 /// `PolarDeviceLattice`-Zellen, deren zulässige 361-Punkt-Geräteproben

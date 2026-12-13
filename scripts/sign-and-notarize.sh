@@ -7,8 +7,8 @@
 #
 # BENUTZUNG
 #
-#   SICK_SIGNING_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
-#   SICK_NOTARY_PROFILE="<notarytool-Profilname>" \
+#   PLANARIUM_SIGNING_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
+#   PLANARIUM_NOTARY_PROFILE="<notarytool-Profilname>" \
 #   scripts/sign-and-notarize.sh
 #
 # Das Profil wird einmalig vom Owner angelegt (App-spezifisches Passwort
@@ -17,21 +17,21 @@
 #   xcrun notarytool store-credentials "<Profilname>" \
 #       --apple-id "<Apple-ID>" --team-id "<TEAMID>"
 #
-# Ergebnis: `.build/bundle/SickPLSMonitor.app` signiert, mit Hardened
-# Runtime, notarisiert und geheftet; daneben `SickPLSMonitor.zip` für die
+# Ergebnis: `.build/bundle/Planarium.app` signiert, mit Hardened
+# Runtime, notarisiert und geheftet; daneben `Planarium.zip` für die
 # Weitergabe. Nichts davon wird verschickt.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IDENTITY="${SICK_SIGNING_IDENTITY:-}"
-PROFILE="${SICK_NOTARY_PROFILE:-}"
-APP=".build/bundle/SickPLSMonitor.app"
-ENTITLEMENTS="scripts/SickPLSMonitor.entitlements"
-ZIP=".build/bundle/SickPLSMonitor.zip"
+IDENTITY="${PLANARIUM_SIGNING_IDENTITY:-}"
+PROFILE="${PLANARIUM_NOTARY_PROFILE:-}"
+APP=".build/bundle/Planarium.app"
+ENTITLEMENTS="scripts/Planarium.entitlements"
+ZIP=".build/bundle/Planarium.zip"
 
 if [ -z "$IDENTITY" ] || [ -z "$PROFILE" ]; then
-    echo "SICK_SIGNING_IDENTITY und SICK_NOTARY_PROFILE müssen gesetzt sein (Ownerschritt)." >&2
+    echo "PLANARIUM_SIGNING_IDENTITY und PLANARIUM_NOTARY_PROFILE müssen gesetzt sein (Ownerschritt)." >&2
     exit 2
 fi
 if [ ! -d "$APP" ]; then

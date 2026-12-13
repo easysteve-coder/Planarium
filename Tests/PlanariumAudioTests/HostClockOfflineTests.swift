@@ -4,6 +4,7 @@ import XCTest
 import PlanariumDomain
 import PlanariumRuntime
 import PlanariumHostClockDSP
+@_spi(AudioHost) import PlanariumSoundCore
 import PlanariumMIDI
 @testable import PlanariumAudio
 
@@ -98,9 +99,33 @@ private final class MusicalTestSource: MIDIClockSource, @unchecked Sendable {
             // alive. Cover explicit release and implicit property teardown.
             if explicitRelease { instance?.finishRelease() }
             instance = nil
+            // An explicit release ends the plug-in on a later main-actor turn
+            // (owner crash 19.11.2026), never in the caller's autorelease pool.
+            let deadline = Date().addingTimeInterval(2)
+            while explicitRelease && nativeNode != nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             XCTAssertNil(nativeNode, "The callback owner must neither die early nor leak")
         }
         graph.close()
+    }
+    /// Codex review 19.11.2026: the graph may close before the delayed end of
+    /// a released plug-in; the native node and its clock binding still end.
+    func testAReleasedPluginEndsAfterTheGraphClosed() throws {
+        let graph = AVAudioGraph(); try graph.configure(.init(offline: true))
+        weak var nativeNode: AVAudioUnit?
+        var instance: PluginInstance? = {
+            let node = AVAudioUnitDelay(), d = node.audioComponentDescription
+            nativeNode = node
+            return PluginInstance(identity: .init(componentType: d.componentType, componentSubType: d.componentSubType,
+                componentManufacturer: d.componentManufacturer), unit: SystemPluginUnit(unit: node), windows: FakeWindows(trace: Trace()))
+        }()
+        try graph.attach(try XCTUnwrap(instance), instrument: false)
+        graph.remove(try XCTUnwrap(instance))
+        instance?.finishRelease(); instance = nil
+        graph.close()
+        XCTAssertNotNil(nativeNode, "the end is later than the release")
+        let deadline = Date().addingTimeInterval(2)
+        while nativeNode != nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNil(nativeNode, "and it comes, after the graph closed")
     }
     private func instantiate(_ sub: OSType = 0x544d5033) throws -> AVAudioUnit {
         let desc = AudioComponentDescription(componentType: kAudioUnitType_MusicDevice, componentSubType: sub,
@@ -354,6 +379,42 @@ private final class MusicalTestSource: MIDIClockSource, @unchecked Sendable {
         host.shutdown()
         for i in runtime.acknowledgements.indices { runtime.ack(i) }
         XCTAssertNil(replacement.auAudioUnit.musicalContextBlock)
+    }
+    /// Renderdiagnose: a writer held mid-publish makes every render read fall
+    /// back to the AU's previous snapshot. Two AUs on the shared clock add one
+    /// fallback each per render; AudioHost reports the shared count once.
+    func testHeldClockWriterCountsEachRenderFallbackOnceAcrossStrips() throws {
+        let source = ContextProbeSource(), graph = AVAudioGraph(), trace = Trace(), runtime = FakeRuntime(trace: trace)
+        let host = try AudioHost(components: source, graph: graph, runtime: runtime, windows: FakeWindows(trace: trace),
+                                 configuration: .init(offline: true))
+        func pluginFor(_ node: AVAudioUnit) -> InstrumentPlugin {
+            let d = node.audioComponentDescription
+            let identity = SpatialAudioUnitIdentity(componentType: d.componentType, componentSubType: d.componentSubType,
+                                                   componentManufacturer: d.componentManufacturer)
+            source.nodes[identity] = node; return .init(identity: identity)
+        }
+        let first = try instantiate(0x544d5036), second = try instantiate(0x544d5037)
+        var channel = host.channel; channel.instrument = pluginFor(first)
+        let other = InstrumentChannel(instrument: pluginFor(second), id: UUID())
+        try host.applyMixer([channel, other], masterLevelDecibels: 0)
+        let clock = host.hostMusicalClock
+        clock.configure(.send, documentTempo: 120, at: 10)
+        clock.updateInternal(tempo: 100, at: 10, playing: false, reset: true)
+        try host.start()
+        XCTAssertEqual(try render(graph, first).tempo, 100)
+        XCTAssertEqual(host.renderDiagnostics.clockFallbacks, 0, "Coherent reads never count")
+        planarium_host_clock_test_hold_write(clock.storage, 1)
+        let held = try render(graph, first)
+        XCTAssertEqual(held.tempo, 100, "The previous coherent snapshot is kept")
+        XCTAssertEqual(clock.renderFallbacks, 2, "One bounded fallback per AU render")
+        XCTAssertEqual(host.renderDiagnostics.clockFallbacks, 2, "The shared clock is counted once, not per strip")
+        planarium_host_clock_test_hold_write(clock.storage, 0)
+        _ = try render(graph, first)
+        XCTAssertEqual(host.renderDiagnostics.clockFallbacks, 2)
+        host.stop()
+        for i in runtime.acknowledgements.indices { runtime.ack(i) }
+        host.shutdown()
+        for i in runtime.acknowledgements.indices { runtime.ack(i) }
     }
     func testMixerBranchesRenderTheSameBeatAndTempo() async throws {
         let source = ContextProbeSource(), graph = AVAudioGraph(), trace = Trace(), runtime = FakeRuntime(trace: trace)

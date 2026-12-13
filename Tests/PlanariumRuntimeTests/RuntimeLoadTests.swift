@@ -3,7 +3,7 @@ import Dispatch
 import Foundation
 import PlanariumRuntime
 import PlanariumDomain
-import SickPLSControlCore
+import PlanariumScannerControlCore
 
 final class RuntimeLoadTests: RuntimeTestCase {
     func testMailboxConcurrentReadWriteTakeAndRetireInBothOrdersUnderLoad() throws {

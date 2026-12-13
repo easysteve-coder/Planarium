@@ -1,4 +1,4 @@
-import SickPLSMacTransport
+import PlanariumScannerMacTransport
 
 public enum InputFailurePresentation {
     public static func describe(_ error: Error) -> String {

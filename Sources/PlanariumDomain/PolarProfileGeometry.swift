@@ -1,4 +1,4 @@
-import SickPLSCore
+import PlanariumScannerCore
 
 /// Reine Geometrie-/Skalierungsschicht für die relative Polar-/
 /// Fächer-Darstellung eines ``B0ScanProfile`` -- unabhängig von SwiftUI,

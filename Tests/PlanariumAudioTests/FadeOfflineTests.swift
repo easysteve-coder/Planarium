@@ -80,6 +80,136 @@ import PlanariumDomain
             print("AUDIO-FADE rate=\(rate) frames=\(duration), envelope down=\(stride(from: 0, to: duration, by: duration/5).map { down[$0] }), last=\(down.last!), upLast=\(up.last!)")
         }
     }
+    /// Two strips share one engine. Stopping or muting one strip while its
+    /// sibling keeps the engine rendering must not write render-owned fade
+    /// fields (C reset): its gain moves only through the atomic ramp, and the
+    /// receipt comes from rendering. Once the whole engine has stopped, the
+    /// reset jump is safe again and a restart begins at the stored mute.
+    func testStoppingOneStripWhileASiblingRendersRampsInsteadOfResetting() throws {
+        let rate = 48_000.0, duration = 480
+        let root = AVAudioGraph(); try root.configure(.init(sampleRate: rate, offline: true))
+        let first = try XCTUnwrap(root.makeChannelGraph() as? AVAudioGraph)
+        let second = try XCTUnwrap(root.makeChannelGraph() as? AVAudioGraph)
+        try first.configure(.init(sampleRate: rate, offline: true))
+        try second.configure(.init(sampleRate: rate, offline: true))
+        let phases = (0..<2).map { _ -> UnsafeMutablePointer<Double> in
+            let phase = UnsafeMutablePointer<Double>.allocate(capacity: 1); phase.initialize(to: 0); return phase
+        }
+        defer {
+            second.stop(); first.stop(); root.stop()
+            for phase in phases { phase.deinitialize(count: 1); phase.deallocate() }
+        }
+        _ = try installSource(first, rate: rate, constant: true, phase: phases[0])
+        _ = try installSource(second, rate: rate, constant: true, phase: phases[1])
+        for graph in [root, first, second] { graph.connect(instrument: nil, inserts: []); try graph.start() }
+        XCTAssertEqual(try samples(root).last!, 0.5, accuracy: 3e-6, "Both strips sum at the master")
+
+        // Silence the second strip, then stop it while the first keeps rendering.
+        let down = second.fade(silent: true)
+        _ = try samples(root, frames: UInt32(duration))
+        XCTAssertTrue(second.fadeReached(down))
+        XCTAssertEqual(try samples(root, frames: 1)[0], 0.25, accuracy: 3e-6)
+        second.stop()
+        let afterStop = second.fade(silent: false)
+        XCTAssertNotEqual(afterStop, down, "Stop restores the audible target")
+        XCTAssertFalse(second.fadeReached(afterStop),
+                       "Main never acknowledges a strip the shared engine still renders")
+        let ramp = try samples(root, frames: UInt32(duration))
+        XCTAssertEqual(ramp[0], 0.25 + 0.25 / Float(duration), accuracy: 3e-6,
+                       "No jump: the stopped strip rises by one ramp step")
+        XCTAssertLessThanOrEqual(jump(ramp), 0.25 / Float(duration) + 3e-6)
+        XCTAssertEqual(ramp.last!, 0.5, accuracy: 3e-6)
+        XCTAssertTrue(second.fadeReached(afterStop), "The receipt comes from rendering")
+
+        // Mute on the stopped strip while the sibling still renders.
+        second.setMuted(true)
+        let muted = second.fade(silent: false) // returns the current silent command
+        XCTAssertFalse(second.fadeReached(muted))
+        let mutedRamp = try samples(root, frames: UInt32(duration))
+        XCTAssertLessThanOrEqual(jump(mutedRamp), 0.25 / Float(duration) + 3e-6)
+        XCTAssertEqual(mutedRamp.last!, 0.25, accuracy: 3e-6)
+        XCTAssertTrue(second.fadeReached(muted))
+
+        // The last running graph stops the engine; reset is allowed again.
+        first.stop(); root.stop()
+        first.setMuted(true)
+        let quiet = first.fade(silent: false)
+        XCTAssertTrue(first.fadeReached(quiet), "A stopped engine takes the reset jump at once")
+        for graph in [root, first, second] { try graph.start() }
+        XCTAssertEqual(try samples(root).max()!, 0, accuracy: 1e-8, "Restart begins at the stored mute")
+        print("AUDIO-FADE-SIBLING first=\(ramp[0]) maxStep=\(jump(ramp)) mutedLast=\(mutedRamp.last!)")
+    }
+    /// AudioHost order: children stop before the root, and on start the root
+    /// starts the engine before the children apply mute. A mute requested
+    /// while rendering but never rendered must not play its old gain after
+    /// the restart: the graph that stops the engine settles every fade.
+    func testEngineStopSettlesUnrenderedSiblingFadesBeforeRestart() throws {
+        let rate = 48_000.0
+        let root = AVAudioGraph(); try root.configure(.init(sampleRate: rate, offline: true))
+        let first = try XCTUnwrap(root.makeChannelGraph() as? AVAudioGraph)
+        let second = try XCTUnwrap(root.makeChannelGraph() as? AVAudioGraph)
+        try first.configure(.init(sampleRate: rate, offline: true))
+        try second.configure(.init(sampleRate: rate, offline: true))
+        let phases = (0..<2).map { _ -> UnsafeMutablePointer<Double> in
+            let phase = UnsafeMutablePointer<Double>.allocate(capacity: 1); phase.initialize(to: 0); return phase
+        }
+        defer {
+            second.stop(); first.stop(); root.stop()
+            for phase in phases { phase.deinitialize(count: 1); phase.deallocate() }
+        }
+        _ = try installSource(first, rate: rate, constant: true, phase: phases[0])
+        _ = try installSource(second, rate: rate, constant: true, phase: phases[1])
+        for graph in [root, first, second] { graph.connect(instrument: nil, inserts: []); try graph.start() }
+        XCTAssertEqual(try samples(root).last!, 0.5, accuracy: 3e-6)
+        second.setMuted(true) // requested while rendering, never rendered
+        first.stop(); second.stop(); root.stop()
+        let settled = second.fade(silent: false) // current command: silent (muted)
+        XCTAssertTrue(second.fadeReached(settled), "The engine stop settled the sibling's fade")
+        try root.start(); try first.start()
+        second.setMuted(true); try second.start()
+        let restart = try samples(root, frames: 48)
+        XCTAssertEqual(restart[0], 0.25, accuracy: 3e-6, "The muted strip is silent from the first sample")
+        XCTAssertEqual(restart.max()!, 0.25, accuracy: 3e-6)
+    }
+    /// Renderdiagnose: one count per render call in which a NaN/Inf sample
+    /// reaches the strip's fade, also while muted; finite audio never counts;
+    /// the total survives a rebuild of the strip.
+    func testNonFiniteStripOutputCountsOneBlockPerRenderCall() throws {
+        let rate = 48_000.0
+        let graph = AVAudioGraph(); try graph.configure(.init(sampleRate: rate, offline: true))
+        let mode = UnsafeMutablePointer<Int>.allocate(capacity: 1); mode.initialize(to: 0)
+        defer { graph.stop(); mode.deinitialize(count: 1); mode.deallocate() }
+        let engine = try property("engine", of: graph, as: AVAudioEngine.self)
+        let converter = try property("converter", of: graph, as: AVAudioMixerNode.self)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        let source = AVAudioSourceNode(format: format) { _, _, frames, list in
+            let bad: [Float] = [0.25, .nan, .infinity, -.infinity]
+            for (index, buffer) in UnsafeMutableAudioBufferListPointer(list).enumerated() {
+                let samples = buffer.mData!.assumingMemoryBound(to: Float.self)
+                for frame in 0..<Int(frames) { samples[frame] = 0.25 }
+                // Only the right channel, only frame 3: one bad sample per call.
+                if index == 1 && frames > 3 { samples[3] = bad[mode.pointee] }
+            }
+            return noErr
+        }
+        engine.attach(source); engine.connect(source, to: converter, format: format)
+        graph.connect(instrument: nil, inserts: []); try graph.start()
+        for _ in 0..<3 { _ = try graph.renderOffline(frames: 48) }
+        XCTAssertEqual(graph.invalidRenderBlocks, 0, "Finite audio never counts")
+        for value in 1...3 {
+            mode.pointee = value
+            _ = try graph.renderOffline(frames: 48); _ = try graph.renderOffline(frames: 48)
+        }
+        XCTAssertEqual(graph.invalidRenderBlocks, 6, "NaN, +Inf and -Inf: one count per render call")
+        graph.setMuted(true)
+        for _ in 0..<(480 / 48 + 2) { _ = try graph.renderOffline(frames: 48) }
+        XCTAssertEqual(graph.invalidRenderBlocks, 18, "Gain 0 still sees the strip's invalid input")
+        mode.pointee = 0
+        _ = try graph.renderOffline(frames: 48)
+        XCTAssertEqual(graph.invalidRenderBlocks, 18)
+        graph.stop(); try graph.configure(.init(sampleRate: rate, offline: true))
+        XCTAssertEqual(graph.invalidRenderBlocks, 18, "A rebuilt strip keeps the archived total")
+    }
     func testAppleDelayBypassKeepsSignalInEveryFiveMillisecondWindow() throws {
         let effect = AVAudioUnitDelay()
         effect.delayTime = 0.25; effect.feedback = 0; effect.wetDryMix = 50

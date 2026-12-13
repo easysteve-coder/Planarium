@@ -1,6 +1,6 @@
 import XCTest
-import SickPLSMonitorKit
-import SickPLSControlCore
+import PlanariumKit
+import PlanariumScannerControlCore
 
 final class LegacyMaskMigrationTests: XCTestCase {
 

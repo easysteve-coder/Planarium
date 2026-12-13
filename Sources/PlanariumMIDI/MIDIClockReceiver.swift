@@ -38,6 +38,8 @@ struct MIDIClockEstimator {
     private var lastTickArrival: Double?
     private(set) var positionTime: Double = 0
     private(set) var startCount: UInt64 = 0
+    /// Counts Continue messages (FB), the other explicit start.
+    private(set) var continueCount: UInt64 = 0
     mutating func accept(_ packet: MIDIClockPacket) {
         let time = packet.timestamp == 0 ? packet.arrival : packet.timestamp
         guard time.isFinite, packet.arrival.isFinite else { return }
@@ -47,7 +49,7 @@ struct MIDIClockEstimator {
                 startCount &+= 1
                 requestedPlaying = true; state.isPlaying = true; state.tickCount = 0
                 positionTime = time
-            case 0xfb: requestedPlaying = true; state.isPlaying = true; positionTime = time
+            case 0xfb: continueCount &+= 1; requestedPlaying = true; state.isPlaying = true; positionTime = time
             case 0xfc: requestedPlaying = false; state.isPlaying = false; positionTime = time
             case 0xf8:
                 lastTickArrival = packet.arrival
@@ -120,6 +122,7 @@ public final class MIDIClockReceiver: @unchecked Sendable {
     private var lastDisplay: MIDIClockDisplaySnapshot?
     private let hostClock: HostMusicalClock?
     private var lastPublishedStartCount: UInt64 = 0
+    private var lastPublishedContinueCount: UInt64 = 0
     public init(clock: any RuntimeClock = MonotonicRuntimeClock(), factory: @escaping MIDIClockSourceFactory = { _, _, _ in nil }, hostClock: HostMusicalClock? = nil, sourceChanges: MIDIClockSourceChanges? = nil) {
         self.sourceChanges = sourceChanges
         self.hostClock = hostClock
@@ -253,9 +256,11 @@ public final class MIDIClockReceiver: @unchecked Sendable {
     private func publishHostClock() {
         let state = estimator.state
         let resetPosition = lastPublishedStartCount != estimator.startCount
+        let continued = lastPublishedContinueCount != estimator.continueCount
         lastPublishedStartCount = estimator.startCount
+        lastPublishedContinueCount = estimator.continueCount
         hostClock?.updateExternal(tempo: state.beatsPerMinute, beat: Double(state.tickCount) / 24,
                                  at: estimator.positionTime == 0 ? clock.now : estimator.positionTime, playing: state.isPlaying,
-                                 resetPosition: resetPosition)
+                                 resetPosition: resetPosition, started: resetPosition || continued)
     }
 }

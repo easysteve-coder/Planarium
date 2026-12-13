@@ -2,7 +2,7 @@ import XCTest
 @testable import PlanariumApplication
 import PlanariumDomain
 import PlanariumPresets
-import SickPLSMonitorKit
+import PlanariumKit
 
 /// FLÄCHENEDITOR-UI-1: the surface editor's pointer, key and inspector paths, driven the way the field drives them.
 @MainActor final class SurfaceEditorModelTests: XCTestCase {
@@ -391,7 +391,7 @@ import SickPLSMonitorKit
         // A really inverse stored program: the value falls along the programmed direction.
         XCTAssertTrue(r.editor.setValueRange(id, from: 100, to: 20))
         let inverse = try state()
-        guard case .continuous(let minimum, let maximum, _, _) = inverse.program else { return XCTFail() }
+        guard case .continuous(let minimum, let maximum, _, _, _) = inverse.program else { return XCTFail() }
         XCTAssertGreaterThan(minimum, maximum, "stored inverse: the first value is the larger one")
         XCTAssertTrue(SurfaceAxis.risesAgainstDirection(inverse.program))
         let arrow = try XCTUnwrap(inverse.coding.arrow)

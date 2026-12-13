@@ -54,6 +54,12 @@ public final class CoreMIDIClockSource: MIDIClockSource, @unchecked Sendable {
             return .init(id: id, name: label)
         }
     }
+    /// Inputs a MIDI controller source may be bound to: every source except
+    /// the virtual outputs this process created (a feedback loop otherwise),
+    /// recognised by their unique id, never by name.
+    public static func controllerSources() -> [MIDITargetDescription] {
+        sources().filter { !OwnMIDIEndpoints.contains($0.id) }
+    }
     /// Also exercised with an in-memory variable-size MIDIPacketList; copying
     /// its first fixed-size Swift tuple would truncate packets above 256 bytes.
     static func read(_ list: UnsafePointer<MIDIPacketList>, arrival: Double, secondsPerTick: Double,

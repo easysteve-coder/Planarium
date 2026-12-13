@@ -1,5 +1,5 @@
 import Foundation
-import PLSDeviceValues
+import PlanariumScannerValues
 
 private struct SpatialValueCodingKey: CodingKey {
     let stringValue: String
@@ -270,7 +270,7 @@ internal func checkedSpatialNoteCount(in actions: [SpatialCellAction]) throws ->
 }
 
 extension CodingUserInfoKey {
-    internal static let spatialDocumentBudget = CodingUserInfoKey(rawValue: "SickPLSMonitorKit.spatialDocumentBudget")!
+    internal static let spatialDocumentBudget = CodingUserInfoKey(rawValue: "PlanariumKit.spatialDocumentBudget")!
     /// Set (to `true`) only by the format that can carry editable surfaces. Without it a document
     /// holding surface data refuses to encode, and a `surfaces` key refuses to decode.
     public static let spatialSurfacesAllowed = CodingUserInfoKey(rawValue: "PlanariumDomain.spatialSurfacesAllowed")!

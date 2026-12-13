@@ -1,6 +1,6 @@
 import XCTest
-import SickPLSControlCore
-import SickPLSCore
+import PlanariumScannerControlCore
+import PlanariumScannerCore
 @testable import PlanariumDomain
 
 final class DeviceLatticeSelectorTests: XCTestCase {
@@ -420,7 +420,7 @@ final class DeviceLatticeSelectorTests: XCTestCase {
 
     func testLegacySelectorAndHoldGeometryHaveNoMonitorPresetOrBenchmarkCallers() throws {
         let paths = [
-            "Sources/SickPLSMonitor/", "Sources/PlanariumPresets/", "Sources/SickPolarBenchmark/"
+            "Sources/Planarium/", "Sources/PlanariumPresets/", "Sources/PlanariumPolarBenchmark/"
         ]
         for path in paths {
             let files = try FileManager.default.subpathsOfDirectory(atPath: path)

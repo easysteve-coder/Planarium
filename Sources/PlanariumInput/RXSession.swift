@@ -3,8 +3,8 @@ import Dispatch
 import Foundation
 import PlanariumDomain
 import PlanariumRuntime
-import SickPLSCore
-import SickPLSMacTransport
+import PlanariumScannerCore
+import PlanariumScannerMacTransport
 
 /// The single ingress capability. Lock serializes end versus frame admission;
 /// callbacks only enqueue onto Q and never wait for Main. A retired reader
